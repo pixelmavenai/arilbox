@@ -378,7 +378,8 @@ dev config binds to `127.0.0.1`.
 | POST | `/containers/{name}/start` | → 202 job (must be stopped) |
 | POST | `/containers/{name}/stop` | Optional `{ "timeout_s": 30 }` (0–600, default 30; then forced) → 202 job |
 | POST | `/containers/{name}/restart` | → 202 job (must be running) |
-| GET | `/containers/{name}/console` | WebSocket: interactive console (`lxc-console` / `lxc-attach` PTY) |
+| GET | `/containers/{name}/console?cols=80&rows=24` | WebSocket: interactive root login shell (see below) |
+| GET | `/containers/{name}/log?lines=200` | `{ "lines": [ … ] }`: tail of the container's LXC log (1–1000 lines; plain text) |
 | GET | `/containers/{name}/stats` | CPU, memory, network counters |
 
 Create request:
@@ -404,6 +405,21 @@ Create request:
 - Until their milestone, these return `400 not_implemented`: `gpu: true` and `nesting: true` (M5),
   non-empty `volumes` and `disk_gb > 0` (M4), and `dir` storage pools (later).
 - Validation and conflict checks run before the job is created.
+
+Console (`GET /containers/{name}/console`):
+
+- A login shell as root inside the container (the `lxc-attach` way, not the container's tty, so
+  no root password is needed): `bash -l` if present, else `sh -l`, started through `setsid -c` so
+  the pty is its controlling terminal (Ctrl-C, job control). Environment: `PATH`,
+  `TERM=xterm-256color`, `HOME=/root`, `LANG=C.UTF-8` only.
+- Needs a session; the container must be managed and running (`404` / `409` as JSON before the
+  upgrade). The handshake's `Origin` must match `Host` (`403` otherwise), because a WebSocket
+  cannot carry the CSRF header. Each session is audited as `container.console`.
+- Frames: binary in both directions carries terminal bytes; the client sends text frames
+  `{"type":"resize","cols":N,"rows":N}` (1–1000; malformed ones are ignored). Client frames are
+  at most 64 KiB.
+- The session ends when the shell exits (normal close frame), the client disconnects (the pty is
+  hung up: the shell gets SIGHUP, and is killed after 3 s if still running) or the daemon stops.
 
 Container object (`GET /containers/{name}` and list entries):
 

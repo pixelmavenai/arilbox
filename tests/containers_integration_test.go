@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -269,6 +270,9 @@ func TestContainerLifecycle(t *testing.T) {
 	execOK(t, e.backend, name, "getent", "hosts", "deb.debian.org")
 	execOK(t, e.backend, name, "timeout", "120", "apt-get", "update", "-q")
 
+	// Console: a real login shell on a pty with job control.
+	checkConsole(t, e.backend, name)
+
 	// Restart and stop.
 	id, err = e.svc.Restart(context.Background(), name)
 	e.mustSucceed(t, "restart", id, err, 3*time.Minute)
@@ -350,5 +354,88 @@ func TestNetworkSetupIdempotent(t *testing.T) {
 	}
 	if n := strings.Count(out, "masquerade"); n != 1 {
 		t.Errorf("%d masquerade rules after two setups, want 1:\n%s", n, out)
+	}
+}
+
+// consoleReader collects console output in the background.
+type consoleReader struct {
+	mu  sync.Mutex
+	out strings.Builder
+	eof chan struct{}
+}
+
+func readConsole(con arilxc.Console) *consoleReader {
+	cr := &consoleReader{eof: make(chan struct{})}
+	go func() {
+		defer close(cr.eof)
+		buf := make([]byte, 4096)
+		for {
+			n, err := con.Read(buf)
+			cr.mu.Lock()
+			cr.out.Write(buf[:n])
+			cr.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return cr
+}
+
+func (cr *consoleReader) waitFor(t *testing.T, want string, d time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		cr.mu.Lock()
+		ok := strings.Contains(cr.out.String(), want)
+		cr.mu.Unlock()
+		if ok {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cr.mu.Lock()
+	defer cr.mu.Unlock()
+	t.Fatalf("console output never contained %q; got:\n%s", want, cr.out.String())
+}
+
+func checkConsole(t *testing.T, b *lxcgo.Backend, name core.ContainerName) {
+	t.Helper()
+	con, err := b.Console(context.Background(), name, arilxc.TermSize{Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatalf("Console: %v", err)
+	}
+	cr := readConsole(con)
+	write := func(s string) {
+		if _, err := con.Write([]byte(s)); err != nil {
+			t.Fatalf("console write: %v", err)
+		}
+	}
+	// Arithmetic so the echoed input cannot match by itself.
+	write("echo answer-$((6*7)) $(id -u) $(stty size)\r")
+	cr.waitFor(t, "answer-42 0 30 100", 10*time.Second)
+	if err := con.Resize(arilxc.TermSize{Cols: 120, Rows: 40}); err != nil {
+		t.Fatal(err)
+	}
+	write("echo size-$(stty size | tr ' ' x)\r")
+	cr.waitFor(t, "size-40x120", 5*time.Second)
+	// Ctrl-C must reach the foreground job: the pty is the controlling tty.
+	write("sleep 60\r")
+	time.Sleep(500 * time.Millisecond)
+	write("\x03")
+	write("echo after-$((1+1))\r")
+	cr.waitFor(t, "after-2", 5*time.Second)
+
+	start := time.Now()
+	if err := con.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("Close took %v: the shell did not exit on hangup and had to be killed", d)
+	}
+	select {
+	case <-cr.eof:
+	case <-time.After(5 * time.Second):
+		t.Error("console Read did not end after Close")
 	}
 }

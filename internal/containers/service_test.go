@@ -531,3 +531,34 @@ func TestCreateFailureWithPartialDefinition(t *testing.T) {
 		})
 	}
 }
+
+func TestConsoleOnlyForManagedRunning(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := f.svc.Console(ctx, cn(t, "ghost"), arilxc.TermSize{}); !errors.Is(err, arilxc.ErrNotFound) {
+		t.Errorf("unmanaged: %v", err)
+	}
+	f.create(t, "web")
+	if _, err := f.svc.Console(ctx, cn(t, "web"), arilxc.TermSize{}); !errors.Is(err, arilxc.ErrWrongState) {
+		t.Errorf("stopped: %v", err)
+	}
+	id, err := f.svc.Start(ctx, cn(t, "web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.wait(t, id)
+	con, err := f.svc.Console(ctx, cn(t, "web"), arilxc.TermSize{Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = con.Close() }()
+	if got := f.mock.LastConsole().Sizes(); len(got) != 1 || got[0] != (arilxc.TermSize{Cols: 100, Rows: 30}) {
+		t.Errorf("console size = %v", got)
+	}
+	if lines, err := f.svc.Log(ctx, cn(t, "web"), 10); err != nil || lines == nil {
+		t.Errorf("Log = %v, %v", lines, err)
+	}
+	if _, err := f.svc.Log(ctx, cn(t, "ghost"), 10); !errors.Is(err, arilxc.ErrNotFound) {
+		t.Errorf("Log unmanaged: %v", err)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/pixelmavenai/arilbox/internal/arilxc"
 	"github.com/pixelmavenai/arilbox/internal/auth"
 	"github.com/pixelmavenai/arilbox/internal/containers"
 	"github.com/pixelmavenai/arilbox/internal/core"
@@ -29,6 +30,8 @@ type ContainerService interface {
 	Stop(ctx context.Context, name core.ContainerName, timeout time.Duration) (string, error)
 	Restart(ctx context.Context, name core.ContainerName) (string, error)
 	Delete(ctx context.Context, name core.ContainerName, force bool) (string, error)
+	Console(ctx context.Context, name core.ContainerName, size arilxc.TermSize) (arilxc.Console, error)
+	Log(ctx context.Context, name core.ContainerName, n int) ([]string, error)
 }
 
 // JobService is what the job endpoints need.
@@ -121,6 +124,9 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/containers/{name}/start", s.mutating("container.start", s.handleContainerStart))
 		s.mux.HandleFunc("POST /api/v1/containers/{name}/stop", s.mutating("container.stop", s.handleContainerStop))
 		s.mux.HandleFunc("POST /api/v1/containers/{name}/restart", s.mutating("container.restart", s.handleContainerRestart))
+		// Audited inside the handler (a WebSocket cannot carry the CSRF header).
+		s.mux.HandleFunc("GET /api/v1/containers/{name}/console", s.protected(s.handleContainerConsole))
+		s.mux.HandleFunc("GET /api/v1/containers/{name}/log", s.protected(s.handleContainerLog))
 	}
 	if s.jobs != nil {
 		s.mux.HandleFunc("GET /api/v1/jobs", s.protected(s.handleJobList))

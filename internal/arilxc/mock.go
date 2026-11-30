@@ -37,13 +37,14 @@ type ExecFunc func(name core.ContainerName, cmd []string) (ExecOutput, error)
 // Mock is an in-memory ContainerBackend for tests. It is safe for concurrent use.
 // The zero value is not usable; create one with NewMock.
 type Mock struct {
-	mu         sync.Mutex
-	now        func() time.Time
-	exec       ExecFunc
-	containers map[string]*mockContainer
-	fail       map[Op]error
-	calls      []Op
-	nextIP     int
+	mu          sync.Mutex
+	now         func() time.Time
+	exec        ExecFunc
+	containers  map[string]*mockContainer
+	fail        map[Op]error
+	calls       []Op
+	nextIP      int
+	lastConsole *MockConsole
 }
 
 type mockContainer struct {

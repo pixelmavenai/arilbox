@@ -155,6 +155,40 @@ func (s *Service) Get(ctx context.Context, name core.ContainerName) (Container, 
 	return merge(r, info, true), nil
 }
 
+// Console opens an interactive root shell in a running managed container.
+// The caller must Close it.
+func (s *Service) Console(ctx context.Context, name core.ContainerName, size arilxc.TermSize) (arilxc.Console, error) {
+	if err := s.mustBeManaged(ctx, name); err != nil {
+		return nil, err
+	}
+	return s.o.Backend.Console(ctx, name, size)
+}
+
+// Log returns up to n trailing lines of a managed container's LXC log
+// (empty if the backend keeps none).
+func (s *Service) Log(ctx context.Context, name core.ContainerName, n int) ([]string, error) {
+	if err := s.mustBeManaged(ctx, name); err != nil {
+		return nil, err
+	}
+	lt, ok := s.o.Backend.(logTailer)
+	if !ok {
+		return []string{}, nil
+	}
+	lines := lt.LogTail(name, n)
+	if lines == nil {
+		lines = []string{}
+	}
+	return lines, nil
+}
+
+func (s *Service) mustBeManaged(ctx context.Context, name core.ContainerName) error {
+	_, err := s.o.Store.Get(ctx, name.String())
+	if errors.Is(err, errNoRecord) {
+		return fmt.Errorf("%w: %s", arilxc.ErrNotFound, name)
+	}
+	return err
+}
+
 // CreateRequest is a validated-name request to create a container.
 type CreateRequest struct {
 	Name        core.ContainerName

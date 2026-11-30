@@ -2,6 +2,8 @@ package lxcgo
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	lxc "github.com/lxc/go-lxc"
+	"golang.org/x/sys/unix"
 
 	"github.com/pixelmavenai/arilbox/internal/arilxc"
 	"github.com/pixelmavenai/arilbox/internal/core"
@@ -146,5 +149,76 @@ func TestHelperPath(t *testing.T) {
 		if got := helperPath(tt.in); got != tt.want {
 			t.Errorf("helperPath(%q) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+func TestOpenPTYAndResize(t *testing.T) {
+	master, slave, err := openPTY()
+	if err != nil {
+		t.Fatalf("openPTY: %v", err)
+	}
+	defer func() { _ = master.Close() }()
+	defer func() { _ = slave.Close() }()
+	if err := setWinsize(master, arilxc.TermSize{Cols: 132, Rows: 43}); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := unix.IoctlGetWinsize(int(slave.Fd()), unix.TIOCGWINSZ)
+	if err != nil || ws.Col != 132 || ws.Row != 43 {
+		t.Fatalf("slave winsize = %+v, %v; want 132x43", ws, err)
+	}
+	if err := setWinsize(master, arilxc.TermSize{}); err != nil {
+		t.Fatal(err)
+	}
+	if ws, _ := unix.IoctlGetWinsize(int(slave.Fd()), unix.TIOCGWINSZ); ws.Col != 80 || ws.Row != 24 {
+		t.Errorf("zero size gave %dx%d, want 80x24", ws.Col, ws.Row)
+	}
+	// Input written to the master arrives at the slave (canonical mode: a line).
+	if _, err := master.Write([]byte("hello\n")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 16)
+	n, err := slave.Read(buf)
+	if err != nil || string(buf[:n]) != "hello\n" {
+		t.Fatalf("slave read %q, %v", buf[:n], err)
+	}
+	// Closing the slave makes the master read end as io.EOF.
+	_ = slave.Close()
+	c := &console{master: master, done: make(chan struct{})}
+	for {
+		if _, err := c.Read(buf); err != nil {
+			if err != io.EOF {
+				t.Fatalf("read after slave close: %v, want io.EOF", err)
+			}
+			break
+		}
+	}
+}
+
+// Close must interrupt a Read that is waiting for output that never comes.
+func TestConsoleCloseInterruptsRead(t *testing.T) {
+	master, slave, err := openPTY()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = slave.Close() }()
+	done := make(chan struct{})
+	close(done) // no attached process to wait for
+	c := &console{master: master, done: done, log: slog.New(slog.DiscardHandler)}
+	readErr := make(chan error, 1)
+	go func() {
+		_, err := c.Read(make([]byte, 8))
+		readErr <- err
+	}()
+	time.Sleep(50 * time.Millisecond) // let Read block
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-readErr:
+		if err != io.EOF {
+			t.Errorf("Read after Close = %v, want io.EOF", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not interrupt Read")
 	}
 }

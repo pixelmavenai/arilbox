@@ -6,6 +6,7 @@ package arilxc
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/pixelmavenai/arilbox/internal/core"
@@ -32,6 +33,22 @@ type ContainerBackend interface {
 	DeleteSnapshot(ctx context.Context, name core.ContainerName, snap core.SnapshotName) error
 	ListSnapshots(ctx context.Context, name core.ContainerName) ([]SnapshotInfo, error)
 	Exec(ctx context.Context, name core.ContainerName, cmd []string) (ExecOutput, error)
+	// Console starts an interactive login shell as root in a running
+	// container on a new pseudo-terminal of the given size. Closing the
+	// Console ends the shell. A stopped container is ErrWrongState.
+	Console(ctx context.Context, name core.ContainerName, size TermSize) (Console, error)
+}
+
+// TermSize is a terminal size in character cells.
+type TermSize struct {
+	Cols, Rows uint16
+}
+
+// Console is an interactive terminal session: Read returns terminal output,
+// Write sends keyboard input. Read returns io.EOF once the shell has exited.
+type Console interface {
+	io.ReadWriteCloser
+	Resize(size TermSize) error
 }
 
 // Errors returned by ContainerBackend implementations. Wrap them with %w.
