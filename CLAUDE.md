@@ -59,9 +59,11 @@ arilbox/
 │   ├── containers/             # container service: validation, metadata, container jobs
 │   ├── jobs/                   # job runner, steps, compensation, events
 │   ├── catalog/                # app manifests (parse, validate, install jobs)
-│   ├── api/                    # HTTP handlers, auth, sessions, job endpoints, SSE
+│   ├── auth/                   # users, argon2id, sessions, setup token, login rate limiter
+│   ├── audit/                  # audit log writer
+│   ├── api/                    # HTTP handlers, session checks, jobs, SSE, console, UI serving
 │   └── db/                     # SQLite access + embedded migrations
-├── web/                        # frontend (Svelte + Vite + TypeScript), built to static files
+├── web/                        # frontend (Svelte + Vite + TypeScript); embed.go embeds web/dist
 ├── catalog/                    # built-in app manifests (TOML)
 ├── packaging/                  # systemd unit, Debian packaging, LXC templates, dev config
 ├── scripts/                    # dev-setup and helper scripts
@@ -87,12 +89,15 @@ govulncheck ./...
 # Unit + API tests (no root, no LXC needed — use the Mock backend)
 go test -race ./...
 
-# Integration tests (Debian 13 host with LXC installed, run as root, serially)
-sudo -E env "PATH=$PATH" go test -tags lxc_integration -p 1 -count=1 ./...
+# Integration tests (Debian 13 host with LXC installed, run as root, serially). GOCACHE keeps
+# root-owned files out of your own Go build cache.
+sudo -E env "PATH=$PATH" GOCACHE=/root/.cache/go-build go test -tags lxc_integration -p 1 -count=1 ./...
 
-# Frontend
-cd web && npm install && npm run dev      # dev server, proxies /api to arilboxd
-cd web && npm run build                   # outputs web/dist, served by arilboxd
+# Frontend (Node 20.19+; Debian 13's nodejs/npm work)
+cd web && npm ci                          # install exactly the locked dependencies
+cd web && npm run check && npm test       # svelte-check (types, a11y) + Vitest
+cd web && npm run build                   # outputs web/dist; rebuild arilboxd to embed it
+cd web && npm run dev                     # dev server on :5173, proxies /api to arilboxd
 
 # Run the daemon locally (dev config)
 sudo -E env "PATH=$PATH" go run ./cmd/arilboxd --config packaging/dev-config.toml

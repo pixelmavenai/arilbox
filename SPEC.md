@@ -109,8 +109,11 @@ be imported by other modules.
 | `internal/containers` | Container service: request validation, metadata of managed containers, container jobs |
 | `internal/jobs` | Job runner, steps, compensation, persistence, events |
 | `internal/catalog` | Manifest schema, validation, signature check, install/update/uninstall jobs |
-| `internal/api` | HTTP handlers (`net/http`), auth, sessions, validation, error mapping, SSE |
+| `internal/auth` | Users, argon2id password hashes, sessions, setup token, login rate limiter |
+| `internal/audit` | Audit log writer (`audit_log` table) |
+| `internal/api` | HTTP handlers (`net/http`), session checks, validation, error mapping, SSE, console WebSocket, UI serving |
 | `internal/db` | SQLite access and embedded migrations |
+| `web` | Svelte UI sources; the Go package embeds the build output (`web/dist`) |
 
 ---
 
@@ -710,6 +713,14 @@ on failure **restore snapshot automatically** and mark job failed with reason.
 | Jobs | List + live progress (SSE) |
 | Settings | Storage pools, network, TLS cert, password |
 
+- Built in M3: login and first-run setup, dashboard (host facts, CPU %, memory, load,
+  capabilities, running containers, recent jobs; disk and GPU details follow with M4/M5),
+  containers (list, actions, create dialog), container detail (overview, console, log), settings
+  (password only), and an activity panel that follows jobs started in the tab over SSE. Editable
+  limits, snapshots and volumes come with M4; catalog and installed apps with M5.
+- Hash routes (`#/containers/web/console`); the daemon serves `index.html` for any non-API path
+  and the hashed assets under `/assets/` with long-lived caching. Strict CSP: scripts and
+  connections only from the daemon's origin.
 - Responsive down to phone width.
 - Light/dark theme.
 - All strings through `t('key')` (see §15).
@@ -799,7 +810,8 @@ All unit and API tests run with the race detector (`go test -race ./...`).
 ## 20. Open questions
 
 1. Name availability check for **Arilbox** (domain, GitHub org, Go module path, trademark).
-2. Frontend framework confirmation (default: Svelte + Vite + TypeScript).
+2. ~~Frontend framework~~: decided in M3: Svelte 5 + Vite + TypeScript, xterm.js for the console,
+   built with Debian 13's Node 20.
 3. Backup target formats for M6 (restic repository vs ZFS send streams).
 4. Licensing of the platform itself (e.g. Apache-2.0 vs AGPL-3.0). liblxc is LGPL-2.1+ and linked
    dynamically; check go-lxc's license terms for statically compiled Go binaries before choosing a
