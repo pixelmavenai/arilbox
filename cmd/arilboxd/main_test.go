@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
@@ -61,24 +60,26 @@ func TestServeHTTPSAndShutdown(t *testing.T) {
 	}
 	base := "https://" + ln.Addr().String()
 
-	resp, err := client.Get(base + "/api/v1/host")
+	resp, err := client.Get(base + "/api/v1/health")
 	if err != nil {
-		t.Fatalf("GET /host: %v", err)
+		t.Fatalf("GET /health: %v", err)
 	}
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, body %s", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"status":"ok"`) {
+		t.Fatalf("health = %d, body %s", resp.StatusCode, body)
 	}
 	if resp.TLS == nil || resp.TLS.Version < tls.VersionTLS12 {
 		t.Fatalf("connection not TLS 1.2+: %+v", resp.TLS)
 	}
-	var host map[string]any
-	if err := json.Unmarshal(body, &host); err != nil {
-		t.Fatal(err)
+	// Without a session, host info is refused.
+	resp, err = client.Get(base + "/api/v1/host")
+	if err != nil {
+		t.Fatalf("GET /host: %v", err)
 	}
-	if host["platform_version"] != "test" || host["hostname"] == "" {
-		t.Errorf("unexpected /host body: %s", body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("GET /host without session = %d, want 401", resp.StatusCode)
 	}
 
 	// Plain HTTP must not be served.
@@ -191,4 +192,19 @@ func TestPrepareDataDir(t *testing.T) {
 			t.Errorf("mode = %v, want 0755", st.Mode().Perm())
 		}
 	})
+}
+
+func TestSetupURL(t *testing.T) {
+	host, _ := os.Hostname()
+	for bind, want := range map[string]string{
+		"127.0.0.1:8443":  "https://127.0.0.1:8443/#/setup?token=T",
+		"[::1]:9443":      "https://[::1]:9443/#/setup?token=T",
+		"0.0.0.0:8443":    "https://" + host + ":8443/#/setup?token=T",
+		":8443":           "https://" + host + ":8443/#/setup?token=T",
+		"server.lan:8443": "https://server.lan:8443/#/setup?token=T",
+	} {
+		if got := setupURL(bind, "T"); got != want {
+			t.Errorf("setupURL(%q) = %q, want %q", bind, got, want)
+		}
+	}
 }

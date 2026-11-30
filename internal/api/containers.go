@@ -143,6 +143,7 @@ func (s *Server) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
+	setAuditTarget(r, name.String())
 	id, err := s.containers.Create(r.Context(), containers.CreateRequest{
 		Name:        name,
 		Distro:      req.Template.Distro,

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/pixelmavenai/arilbox/internal/auth"
 	"github.com/pixelmavenai/arilbox/internal/containers"
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/hostinfo"
@@ -38,13 +39,16 @@ type JobService interface {
 }
 
 // Options configures a Server. Containers and Jobs may be nil (their routes
-// are then not registered).
+// are then not registered). Without Auth every protected route answers 401.
 type Options struct {
 	Logger     *slog.Logger
 	Host       HostReader
 	Containers ContainerService
 	Jobs       JobService
-	Version    string // platform version reported by GET /host
+	Auth       AuthService
+	Audit      Auditor       // nil: no audit records (tests only)
+	Limiter    *auth.Limiter // nil: a default limiter
+	Version    string        // platform version reported by GET /host
 	// SSEHeartbeat is the interval of keep-alive comments on event streams
 	// (default 15s).
 	SSEHeartbeat time.Duration
@@ -56,6 +60,9 @@ type Server struct {
 	host         HostReader
 	containers   ContainerService
 	jobs         JobService
+	auth         AuthService
+	audit        Auditor
+	limiter      *auth.Limiter
 	version      string
 	sseHeartbeat time.Duration
 	mux          *http.ServeMux
@@ -69,6 +76,9 @@ func New(opts Options) *Server {
 		host:         opts.Host,
 		containers:   opts.Containers,
 		jobs:         opts.Jobs,
+		auth:         opts.Auth,
+		audit:        opts.Audit,
+		limiter:      opts.Limiter,
 		version:      opts.Version,
 		sseHeartbeat: opts.SSEHeartbeat,
 		mux:          http.NewServeMux(),
@@ -79,35 +89,43 @@ func New(opts Options) *Server {
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}
+	if s.limiter == nil {
+		s.limiter = auth.NewLimiter(nil)
+	}
 	s.routes()
 	s.handler = s.withRequestID(s.withLogging(s.withRecover(s.withSecurityHeaders(http.HandlerFunc(s.dispatch)))))
 	return s
 }
 
-// routes registers all endpoints.
-//
-// M1-M2: there is no authentication yet; anyone who can reach the listener
-// can use the API (the dev config binds to loopback). Mutating endpoints
-// already require the CSRF header. M3 puts everything except /health, login
-// and first-run setup behind sessions (SPEC §12).
+// routes registers all endpoints. Everything except health, first-run setup
+// and login needs a session (SPEC §12); mutating routes also need the CSRF
+// header and are audited.
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
-	s.mux.HandleFunc("GET /api/v1/host", s.handleHost)
-	s.mux.HandleFunc("GET /api/v1/host/capabilities", s.handleCapabilities)
+	if s.auth != nil {
+		s.mux.HandleFunc("GET /api/v1/setup", s.handleSetupStatus)
+		s.mux.HandleFunc("POST /api/v1/setup", s.csrf(s.handleSetup))
+		s.mux.HandleFunc("POST /api/v1/auth/login", s.csrf(s.handleLogin))
+		s.mux.HandleFunc("POST /api/v1/auth/logout", s.mutating("auth.logout", s.handleLogout))
+		s.mux.HandleFunc("GET /api/v1/auth/me", s.protected(s.handleMe))
+		s.mux.HandleFunc("POST /api/v1/auth/password", s.mutating("auth.password", s.handlePassword))
+	}
+	s.mux.HandleFunc("GET /api/v1/host", s.protected(s.handleHost))
+	s.mux.HandleFunc("GET /api/v1/host/capabilities", s.protected(s.handleCapabilities))
 
 	if s.containers != nil {
-		s.mux.HandleFunc("GET /api/v1/containers", s.handleContainerList)
-		s.mux.HandleFunc("POST /api/v1/containers", s.mutating(s.handleContainerCreate))
-		s.mux.HandleFunc("GET /api/v1/containers/{name}", s.handleContainerGet)
-		s.mux.HandleFunc("DELETE /api/v1/containers/{name}", s.mutating(s.handleContainerDelete))
-		s.mux.HandleFunc("POST /api/v1/containers/{name}/start", s.mutating(s.handleContainerStart))
-		s.mux.HandleFunc("POST /api/v1/containers/{name}/stop", s.mutating(s.handleContainerStop))
-		s.mux.HandleFunc("POST /api/v1/containers/{name}/restart", s.mutating(s.handleContainerRestart))
+		s.mux.HandleFunc("GET /api/v1/containers", s.protected(s.handleContainerList))
+		s.mux.HandleFunc("POST /api/v1/containers", s.mutating("container.create", s.handleContainerCreate))
+		s.mux.HandleFunc("GET /api/v1/containers/{name}", s.protected(s.handleContainerGet))
+		s.mux.HandleFunc("DELETE /api/v1/containers/{name}", s.mutating("container.delete", s.handleContainerDelete))
+		s.mux.HandleFunc("POST /api/v1/containers/{name}/start", s.mutating("container.start", s.handleContainerStart))
+		s.mux.HandleFunc("POST /api/v1/containers/{name}/stop", s.mutating("container.stop", s.handleContainerStop))
+		s.mux.HandleFunc("POST /api/v1/containers/{name}/restart", s.mutating("container.restart", s.handleContainerRestart))
 	}
 	if s.jobs != nil {
-		s.mux.HandleFunc("GET /api/v1/jobs", s.handleJobList)
-		s.mux.HandleFunc("GET /api/v1/jobs/{id}", s.handleJobGet)
-		s.mux.HandleFunc("GET /api/v1/jobs/{id}/events", s.handleJobEvents)
+		s.mux.HandleFunc("GET /api/v1/jobs", s.protected(s.handleJobList))
+		s.mux.HandleFunc("GET /api/v1/jobs/{id}", s.protected(s.handleJobGet))
+		s.mux.HandleFunc("GET /api/v1/jobs/{id}/events", s.protected(s.handleJobEvents))
 	}
 }
 

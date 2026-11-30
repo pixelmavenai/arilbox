@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pixelmavenai/arilbox/internal/arilxc"
+	"github.com/pixelmavenai/arilbox/internal/audit"
 	"github.com/pixelmavenai/arilbox/internal/containers"
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/db"
@@ -58,7 +59,7 @@ func (m *memStorage) ContainerFSExists(_ context.Context, _ string, n core.Conta
 }
 
 type apiFixture struct {
-	srv    *Server
+	srv    *testServer
 	mock   *arilxc.Mock
 	runner *jobs.Runner
 }
@@ -81,11 +82,13 @@ func newAPIFixture(t *testing.T) *apiFixture {
 		Bridge: "arilbox0", DefaultStorage: "local-zfs", DefaultTpl: arilxc.Template{Distro: "debian", Release: "13"},
 		RootfsPath: func(n core.ContainerName) string { return "/var/lib/lxc/" + n.String() + "/rootfs" },
 	})
+	authn, tok := newAuth(t, conn, true)
+	al := audit.New(conn, nil)
 	srv := New(Options{
 		Logger: slog.New(slog.DiscardHandler), Host: fakeHost{info: testHostInfo},
-		Containers: svc, Jobs: runner, Version: "test", SSEHeartbeat: 20 * time.Millisecond,
+		Containers: svc, Jobs: runner, Auth: authn, Audit: al, Version: "test", SSEHeartbeat: 20 * time.Millisecond,
 	})
-	return &apiFixture{srv: srv, mock: mock, runner: runner}
+	return &apiFixture{srv: &testServer{Server: srv, token: tok, authn: authn, audit: al}, mock: mock, runner: runner}
 }
 
 func (f *apiFixture) req(t *testing.T, method, path, body string, csrf bool) *httptest.ResponseRecorder {

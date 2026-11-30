@@ -25,6 +25,8 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/api"
 	"github.com/pixelmavenai/arilbox/internal/arilxc"
 	"github.com/pixelmavenai/arilbox/internal/arilxc/lxcgo"
+	"github.com/pixelmavenai/arilbox/internal/audit"
+	"github.com/pixelmavenai/arilbox/internal/auth"
 	"github.com/pixelmavenai/arilbox/internal/containers"
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/db"
@@ -170,8 +172,20 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.Server.Bind, err)
 	}
+	authn, err := auth.New(ctx, conn, auth.Options{})
+	if err != nil {
+		return err
+	}
+	if tok := authn.SetupToken(); tok != "" {
+		// SPEC §12: the one-time setup URL goes to the journal. The token is
+		// in the fragment, so browsers never send it to the server or in a
+		// Referer; it is only valid until the admin account exists.
+		log.Warn("first-run setup needed: open the setup URL in a browser",
+			slog.String("setup_url", setupURL(cfg.Server.Bind, tok)))
+	}
 	handler := api.New(api.Options{
-		Logger: log, Host: hostinfo.NewReader(), Containers: svc, Jobs: runner, Version: version,
+		Logger: log, Host: hostinfo.NewReader(), Containers: svc, Jobs: runner,
+		Auth: authn, Audit: audit.New(conn, nil), Version: version,
 	})
 
 	// Two long-running parts; the first to fail stops the other.
@@ -241,6 +255,22 @@ func certHosts(bind string) []string {
 		}
 	}
 	return hosts
+}
+
+// setupURL builds the first-run setup link for the bind address. An
+// unspecified address (0.0.0.0, ::) is replaced by the hostname.
+func setupURL(bind, token string) string {
+	host, port, err := net.SplitHostPort(bind)
+	if err != nil {
+		host, port = "localhost", "8443"
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "localhost"
+		if h, err := os.Hostname(); err == nil && h != "" {
+			host = h
+		}
+	}
+	return "https://" + net.JoinHostPort(host, port) + "/#/setup?token=" + token
 }
 
 // buildVersion reports the module version stamped by the Go toolchain (a tag,

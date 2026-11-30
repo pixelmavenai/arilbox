@@ -36,15 +36,19 @@ var testHostInfo = hostinfo.Info{
 	MemoryTotalBytes: 64 << 30,
 }
 
-func newTestServer(t *testing.T, host HostReader) (*Server, *bytes.Buffer) {
+// newTestServer returns a server whose requests carry an admin session.
+func newTestServer(t *testing.T, host HostReader) (*testServer, *bytes.Buffer) {
 	t.Helper()
 	var logs bytes.Buffer
+	conn := memDB(t)
+	svc, tok := newAuth(t, conn, true)
 	s := New(Options{
 		Logger:  slog.New(slog.NewJSONHandler(&logs, nil)),
 		Host:    host,
+		Auth:    svc,
 		Version: "v0.1.0-test",
 	})
-	return s, &logs
+	return &testServer{Server: s, token: tok, authn: svc}, &logs
 }
 
 func do(t *testing.T, h http.Handler, method, path string) *httptest.ResponseRecorder {

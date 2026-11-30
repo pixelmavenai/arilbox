@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/pixelmavenai/arilbox/internal/arilxc"
+	"github.com/pixelmavenai/arilbox/internal/auth"
 	"github.com/pixelmavenai/arilbox/internal/containers"
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
@@ -37,6 +38,10 @@ var errorMapping = []struct {
 	code   string
 }{
 	{errBadRequest, http.StatusBadRequest, "invalid_request"},
+	{auth.ErrWeakPassword, http.StatusBadRequest, "weak_password"},
+	{auth.ErrInvalidCredentials, http.StatusUnauthorized, "invalid_credentials"},
+	{auth.ErrInvalidSetupToken, http.StatusForbidden, "invalid_setup_token"},
+	{auth.ErrSetupNotNeeded, http.StatusConflict, "setup_not_needed"},
 	{core.ErrInvalidName, http.StatusBadRequest, "invalid_name"},
 	{containers.ErrInvalidRequest, http.StatusBadRequest, "invalid_request"},
 	{arilxc.ErrInvalidLimits, http.StatusBadRequest, "invalid_limits"},
