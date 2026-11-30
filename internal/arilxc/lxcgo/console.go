@@ -101,9 +101,21 @@ func (c *console) reap() {
 	defer close(c.done)
 	for {
 		var ws unix.WaitStatus
-		if _, err := unix.Wait4(c.pid, &ws, 0, nil); !errors.Is(err, unix.EINTR) {
-			return
+		_, err := unix.Wait4(c.pid, &ws, 0, nil)
+		if errors.Is(err, unix.EINTR) {
+			continue
 		}
+		attrs := []any{slog.String("name", c.name), slog.Int("pid", c.pid)}
+		switch {
+		case err != nil:
+			attrs = append(attrs, slog.String("error", err.Error()))
+		case ws.Signaled():
+			attrs = append(attrs, slog.String("signal", ws.Signal().String()))
+		default:
+			attrs = append(attrs, slog.Int("exit_code", ws.ExitStatus()))
+		}
+		c.log.Info("console process exited", attrs...)
+		return
 	}
 }
 

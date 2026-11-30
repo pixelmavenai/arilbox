@@ -12,6 +12,7 @@ package tests
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -359,9 +360,11 @@ func TestNetworkSetupIdempotent(t *testing.T) {
 
 // consoleReader collects console output in the background.
 type consoleReader struct {
-	mu  sync.Mutex
-	out strings.Builder
-	eof chan struct{}
+	mu      sync.Mutex
+	out     strings.Builder
+	readErr error
+	eof     chan struct{}
+	diag    func() string // extra failure diagnostics
 }
 
 func readConsole(con arilxc.Console) *consoleReader {
@@ -373,6 +376,9 @@ func readConsole(con arilxc.Console) *consoleReader {
 			n, err := con.Read(buf)
 			cr.mu.Lock()
 			cr.out.Write(buf[:n])
+			if err != nil {
+				cr.readErr = err
+			}
 			cr.mu.Unlock()
 			if err != nil {
 				return
@@ -395,8 +401,13 @@ func (cr *consoleReader) waitFor(t *testing.T, want string, d time.Duration) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	cr.mu.Lock()
-	defer cr.mu.Unlock()
-	t.Fatalf("console output never contained %q; got:\n%s", want, cr.out.String())
+	out, readErr := cr.out.String(), cr.readErr
+	cr.mu.Unlock()
+	extra := ""
+	if cr.diag != nil {
+		extra = cr.diag()
+	}
+	t.Fatalf("console output never contained %q; read error: %v; got:\n%s\n--- diagnostics:\n%s", want, readErr, out, extra)
 }
 
 func checkConsole(t *testing.T, b *lxcgo.Backend, name core.ContainerName) {
@@ -406,6 +417,12 @@ func checkConsole(t *testing.T, b *lxcgo.Backend, name core.ContainerName) {
 		t.Fatalf("Console: %v", err)
 	}
 	cr := readConsole(con)
+	// On failure: which processes run in the container and what their stdio is.
+	cr.diag = func() string {
+		const script = `for p in /proc/[0-9]*; do printf '%s %s\n' "${p#/proc/}" "$(tr '\0' ' ' < $p/cmdline 2>/dev/null)"; ls -l $p/fd/0 $p/fd/1 2>/dev/null | sed 's/^/    /'; done; ls -la /dev/pts /dev/ptmx`
+		out, err := b.Exec(context.Background(), name, []string{"/bin/sh", "-c", script})
+		return fmt.Sprintf("exec err=%v exit=%d\n%s%s", err, out.ExitCode, out.Stdout, out.Stderr)
+	}
 	write := func(s string) {
 		if _, err := con.Write([]byte(s)); err != nil {
 			t.Fatalf("console write: %v", err)
