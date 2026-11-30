@@ -53,7 +53,7 @@ arilbox/
 
 ## Current status
 
-- **Milestone:** M2 — Containers (see `SPEC.md` §19 for scope and acceptance criteria).
+- **Milestone:** M3 — Auth + UI (see `SPEC.md` §19 for scope and acceptance criteria).
 - Work milestone by milestone. Do not start features from a later milestone unless asked.
 - When a milestone's acceptance criteria pass, update this line.
 
