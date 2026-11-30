@@ -27,11 +27,12 @@ type ContainerBackend interface {
 	Stop(ctx context.Context, name core.ContainerName, timeout time.Duration) error
 	Kill(ctx context.Context, name core.ContainerName) error
 	Destroy(ctx context.Context, name core.ContainerName) error
+	// SetLimits applies limits to a running container's cgroup at once and
+	// saves them in its config for the next start. Disk quotas are not
+	// part of it: the root filesystem belongs to storage (SPEC §6.2).
 	SetLimits(ctx context.Context, name core.ContainerName, limits Limits) error
-	Snapshot(ctx context.Context, name core.ContainerName, snap core.SnapshotName) error
-	Restore(ctx context.Context, name core.ContainerName, snap core.SnapshotName) error
-	DeleteSnapshot(ctx context.Context, name core.ContainerName, snap core.SnapshotName) error
-	ListSnapshots(ctx context.Context, name core.ContainerName) ([]SnapshotInfo, error)
+	// SetAutostart sets whether the container starts with the host.
+	SetAutostart(ctx context.Context, name core.ContainerName, autostart bool) error
 	Exec(ctx context.Context, name core.ContainerName, cmd []string) (ExecOutput, error)
 	// Console starts an interactive login shell as root in a running
 	// container on a new pseudo-terminal of the given size. Closing the
@@ -59,10 +60,6 @@ var (
 	ErrExists = errors.New("container already exists")
 	// ErrWrongState means the operation is not allowed in the container's current state.
 	ErrWrongState = errors.New("container in wrong state")
-	// ErrSnapshotNotFound means the snapshot does not exist.
-	ErrSnapshotNotFound = errors.New("snapshot not found")
-	// ErrSnapshotExists means a snapshot with that name already exists.
-	ErrSnapshotExists = errors.New("snapshot already exists")
 	// ErrNoNetwork means the container started but got no IPv4 address in time.
 	ErrNoNetwork = errors.New("container has no IPv4 address")
 	// ErrTemplateDownload means fetching the template image failed.
@@ -148,12 +145,7 @@ type CreateSpec struct {
 	GPU       bool
 	Nesting   bool
 	Autostart bool
-}
-
-// SnapshotInfo describes a container snapshot.
-type SnapshotInfo struct {
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
+	Mounts    []Mount // data volumes, already created by storage
 }
 
 // ExecOutput is the result of running a command inside a container.

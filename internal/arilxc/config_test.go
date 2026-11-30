@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,6 +53,11 @@ func TestRenderConfigGolden(t *testing.T) {
 		}},
 		{"one-core-min-memory", func(c *ContainerConfig) {
 			c.Limits = Limits{Cores: 1, MemoryMB: 64}
+		}},
+		{"volumes", func(c *ContainerConfig) {
+			a, _ := core.ParseMountPath("/srv/data")
+			b, _ := core.ParseMountPath("/var/lib/postgresql")
+			c.Mounts = []Mount{{HostPath: "/var/lib/arilbox/volumes/web/data", Path: a}, {HostPath: "/var/lib/arilbox/volumes/web/db", Path: b}}
 		}},
 	}
 	for _, tt := range tests {
@@ -209,5 +215,42 @@ lxc.rootfs.path = dir:/var/lib/lxc/x/rootfs
 	}
 	if got := ConfigIncludes(nil); got != nil {
 		t.Errorf("ConfigIncludes(nil) = %q, want nil", got)
+	}
+}
+
+func TestRenderConfigRejectsBadMounts(t *testing.T) {
+	mp, _ := core.ParseMountPath("/srv/data")
+	for _, m := range []Mount{
+		{HostPath: "relative/path", Path: mp},
+		{HostPath: "/a/../b", Path: mp},
+		{HostPath: "/a b/c", Path: mp},
+		{HostPath: "/a,b", Path: mp},
+		{HostPath: "/a\nlxc.idmap = u 0 0 1", Path: mp},
+		{HostPath: "/ok", Path: core.MountPath{}},
+	} {
+		c := baseConfig(t)
+		c.Mounts = []Mount{m}
+		if _, err := RenderConfig(c); !errors.Is(err, ErrInvalidConfig) {
+			t.Errorf("mount %+v: error = %v, want ErrInvalidConfig", m, err)
+		}
+	}
+}
+
+func TestLimitItemsMatchRenderConfig(t *testing.T) {
+	l := Limits{Cores: 2, MemoryMB: 1024, SwapMB: 0, PidsMax: 0}
+	items, err := LimitItems(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := baseConfig(t)
+	c.Limits = l
+	all, _ := RenderConfig(c)
+	for _, it := range items {
+		if !slices.Contains(all, it) {
+			t.Errorf("RenderConfig lacks %v", it)
+		}
+	}
+	if _, err := LimitItems(Limits{MemoryMB: 1}); !errors.Is(err, ErrInvalidLimits) {
+		t.Errorf("bad limits: %v", err)
 	}
 }

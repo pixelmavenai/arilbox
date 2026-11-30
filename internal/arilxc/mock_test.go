@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -19,15 +20,6 @@ var fixedTime = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 func mustName(t *testing.T, s string) core.ContainerName {
 	t.Helper()
 	n, err := core.ParseContainerName(s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return n
-}
-
-func mustSnap(t *testing.T, s string) core.SnapshotName {
-	t.Helper()
-	n, err := core.ParseSnapshotName(s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,20 +96,16 @@ func TestMockNotFound(t *testing.T) {
 	ctx := context.Background()
 	m := newMock()
 	name := mustName(t, "ghost")
-	snap := mustSnap(t, "s1")
 
 	calls := map[string]func() error{
-		"info":            func() error { _, err := m.Info(ctx, name); return err },
-		"start":           func() error { return m.Start(ctx, name) },
-		"stop":            func() error { return m.Stop(ctx, name, time.Second) },
-		"kill":            func() error { return m.Kill(ctx, name) },
-		"destroy":         func() error { return m.Destroy(ctx, name) },
-		"set_limits":      func() error { return m.SetLimits(ctx, name, arilxc.Limits{}) },
-		"snapshot":        func() error { return m.Snapshot(ctx, name, snap) },
-		"restore":         func() error { return m.Restore(ctx, name, snap) },
-		"delete_snapshot": func() error { return m.DeleteSnapshot(ctx, name, snap) },
-		"list_snapshots":  func() error { _, err := m.ListSnapshots(ctx, name); return err },
-		"exec":            func() error { _, err := m.Exec(ctx, name, nil); return err },
+		"info":          func() error { _, err := m.Info(ctx, name); return err },
+		"start":         func() error { return m.Start(ctx, name) },
+		"stop":          func() error { return m.Stop(ctx, name, time.Second) },
+		"kill":          func() error { return m.Kill(ctx, name) },
+		"destroy":       func() error { return m.Destroy(ctx, name) },
+		"set_limits":    func() error { return m.SetLimits(ctx, name, arilxc.Limits{}) },
+		"set_autostart": func() error { return m.SetAutostart(ctx, name, true) },
+		"exec":          func() error { _, err := m.Exec(ctx, name, nil); return err },
 	}
 	for op, call := range calls {
 		t.Run(op, func(t *testing.T) {
@@ -128,52 +116,26 @@ func TestMockNotFound(t *testing.T) {
 	}
 }
 
-func TestMockSnapshots(t *testing.T) {
+func TestMockLimitsAutostartMounts(t *testing.T) {
 	ctx := context.Background()
-	m := newMock()
-	name := mustName(t, "db")
-	s1 := mustSnap(t, "before")
-	if err := m.Create(ctx, arilxc.CreateSpec{Name: name, Limits: arilxc.Limits{MemoryMB: 512}}); err != nil {
+	m := arilxc.NewMock()
+	name := mustName(t, "web")
+	mp, _ := core.ParseMountPath("/srv/data")
+	mounts := []arilxc.Mount{{HostPath: "/v/web/data", Path: mp}}
+	if err := m.Create(ctx, arilxc.CreateSpec{Name: name, Mounts: mounts, Autostart: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Snapshot(ctx, name, s1); err != nil {
-		t.Fatalf("Snapshot: %v", err)
-	}
-	if err := m.Snapshot(ctx, name, s1); !errors.Is(err, arilxc.ErrSnapshotExists) {
-		t.Fatalf("duplicate Snapshot error = %v, want ErrSnapshotExists", err)
+	if !m.Autostart(name) || !slices.Equal(m.Mounts(name), mounts) {
+		t.Errorf("create: autostart=%v mounts=%v", m.Autostart(name), m.Mounts(name))
 	}
 	if err := m.SetLimits(ctx, name, arilxc.Limits{MemoryMB: 4096}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Restore(ctx, name, s1); err != nil {
-		t.Fatalf("Restore: %v", err)
-	}
-	if l, _ := m.Limits(name); l.MemoryMB != 512 {
-		t.Errorf("after restore MemoryMB = %d, want 512", l.MemoryMB)
-	}
-	if err := m.Restore(ctx, name, mustSnap(t, "nope")); !errors.Is(err, arilxc.ErrSnapshotNotFound) {
-		t.Errorf("Restore missing error = %v, want ErrSnapshotNotFound", err)
-	}
-
-	if err := m.Start(ctx, name); err != nil {
+	if err := m.SetAutostart(ctx, name, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Restore(ctx, name, s1); !errors.Is(err, arilxc.ErrWrongState) {
-		t.Errorf("Restore running error = %v, want ErrWrongState", err)
-	}
-
-	snaps, err := m.ListSnapshots(ctx, name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if diff := cmp.Diff([]arilxc.SnapshotInfo{{Name: "before", CreatedAt: fixedTime}}, snaps); diff != "" {
-		t.Errorf("ListSnapshots (-want +got):\n%s", diff)
-	}
-	if err := m.DeleteSnapshot(ctx, name, s1); err != nil {
-		t.Fatalf("DeleteSnapshot: %v", err)
-	}
-	if snaps, _ := m.ListSnapshots(ctx, name); len(snaps) != 0 {
-		t.Errorf("after delete got %d snapshots", len(snaps))
+	if l, _ := m.Limits(name); l.MemoryMB != 4096 || m.Autostart(name) {
+		t.Errorf("after update: limits=%+v autostart=%v", l, m.Autostart(name))
 	}
 }
 

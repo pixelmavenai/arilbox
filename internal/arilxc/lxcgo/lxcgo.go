@@ -269,6 +269,7 @@ func (b *Backend) Create(ctx context.Context, spec arilxc.CreateSpec) (err error
 		LogFile:   b.LogPath(spec.Name),
 		Nesting:   spec.Nesting,
 		GPU:       spec.GPU,
+		Mounts:    spec.Mounts,
 	})
 	if err != nil {
 		return err
@@ -457,29 +458,57 @@ func (b *Backend) Destroy(ctx context.Context, name core.ContainerName) error {
 	return nil
 }
 
-// SetLimits is implemented in M4.
-func (b *Backend) SetLimits(context.Context, core.ContainerName, arilxc.Limits) error {
-	return fmt.Errorf("set limits: %w", arilxc.ErrUnsupported)
+// SetLimits applies limits to the running container's cgroup (if running)
+// and saves them in its config. Live changes come first: if the kernel
+// refuses one, the saved config stays as it was.
+func (b *Backend) SetLimits(ctx context.Context, name core.ContainerName, limits arilxc.Limits) error {
+	items, err := arilxc.LimitItems(limits)
+	if err != nil {
+		return err
+	}
+	c, err := b.openDefined(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer release(c)
+	if mapState(c.State()) == arilxc.StateRunning {
+		for _, it := range items {
+			key := strings.TrimPrefix(it.Key, "lxc.cgroup2.")
+			if err := c.SetCgroupItem(key, it.Value); err != nil {
+				return fmt.Errorf("set %s=%s on %s: %w", key, it.Value, name, err)
+			}
+		}
+	}
+	return b.saveItems(c, name, items)
 }
 
-// Snapshot is implemented in M4 (ZFS snapshots, SPEC §6.2).
-func (b *Backend) Snapshot(context.Context, core.ContainerName, core.SnapshotName) error {
-	return fmt.Errorf("snapshot: %w", arilxc.ErrUnsupported)
+// SetAutostart sets lxc.start.auto in the container's config.
+func (b *Backend) SetAutostart(ctx context.Context, name core.ContainerName, autostart bool) error {
+	c, err := b.openDefined(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer release(c)
+	v := "0"
+	if autostart {
+		v = "1"
+	}
+	return b.saveItems(c, name, []arilxc.ConfigItem{{Key: "lxc.start.auto", Value: v}})
 }
 
-// Restore is implemented in M4.
-func (b *Backend) Restore(context.Context, core.ContainerName, core.SnapshotName) error {
-	return fmt.Errorf("restore: %w", arilxc.ErrUnsupported)
-}
-
-// DeleteSnapshot is implemented in M4.
-func (b *Backend) DeleteSnapshot(context.Context, core.ContainerName, core.SnapshotName) error {
-	return fmt.Errorf("delete snapshot: %w", arilxc.ErrUnsupported)
-}
-
-// ListSnapshots is implemented in M4.
-func (b *Backend) ListSnapshots(context.Context, core.ContainerName) ([]arilxc.SnapshotInfo, error) {
-	return nil, fmt.Errorf("list snapshots: %w", arilxc.ErrUnsupported)
+// saveItems replaces each key's value in the config and writes the file.
+func (b *Backend) saveItems(c *lxc.Container, name core.ContainerName, items []arilxc.ConfigItem) error {
+	for _, it := range items {
+		// Clearing first keeps one line per key (cgroup keys would append).
+		_ = c.ClearConfigItem(it.Key)
+		if err := c.SetConfigItem(it.Key, it.Value); err != nil {
+			return fmt.Errorf("set %s on %s: %w", it.Key, name, err)
+		}
+	}
+	if err := c.SaveConfigFile(c.ConfigFileName()); err != nil {
+		return fmt.Errorf("save config of %s: %w", name, err)
+	}
+	return nil
 }
 
 // maxExecOutput caps captured stdout and stderr of Exec, each.

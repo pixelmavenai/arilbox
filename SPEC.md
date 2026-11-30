@@ -130,19 +130,22 @@ type ContainerBackend interface {
     Stop(ctx context.Context, name core.ContainerName, timeout time.Duration) error
     Kill(ctx context.Context, name core.ContainerName) error
     Destroy(ctx context.Context, name core.ContainerName) error
-    SetLimits(ctx context.Context, name core.ContainerName, limits Limits) error
-    Snapshot(ctx context.Context, name core.ContainerName, snap core.SnapshotName) error
-    Restore(ctx context.Context, name core.ContainerName, snap core.SnapshotName) error
-    DeleteSnapshot(ctx context.Context, name core.ContainerName, snap core.SnapshotName) error
-    ListSnapshots(ctx context.Context, name core.ContainerName) ([]SnapshotInfo, error)
+    SetLimits(ctx context.Context, name core.ContainerName, limits Limits) error // live + saved
+    SetAutostart(ctx context.Context, name core.ContainerName, autostart bool) error
     Exec(ctx context.Context, name core.ContainerName, cmd []string) (ExecOutput, error)
+    Console(ctx context.Context, name core.ContainerName, size TermSize) (Console, error)
 }
 ```
 
+- **Snapshots, volumes and disk quotas are not part of this interface** (decided in M4): the
+  root filesystem and volumes are ZFS datasets owned by `internal/storage` (§6), so snapshots
+  are `zfs snapshot`/`rollback`, orchestrated by container jobs. LXC only sees a plain
+  directory rootfs and bind mounts. `CreateSpec.Mounts` carries the volumes' host paths and
+  mount paths into the generated config.
+
 - **v1 implementation:** `LxcGo`, using the official **go-lxc** bindings
   (`github.com/lxc/go-lxc`, maintained by the LXC project) to call liblxc directly:
-  create (download template), start, stop, freeze, snapshot, restore, clone, destroy,
-  config items, attach.
+  create (download template), start, stop, destroy, cgroup and config items, attach.
 - go-lxc calls are blocking cgo calls: run them from the job's goroutine, never while holding
   a lock other requests need, and respect `ctx` deadlines around them.
 - Operations on one container are serialized (one active job per target, §8).

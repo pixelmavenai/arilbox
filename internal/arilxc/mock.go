@@ -16,19 +16,16 @@ type Op string
 
 // Operations that can fail on demand in a Mock.
 const (
-	OpList           Op = "list"
-	OpInfo           Op = "info"
-	OpCreate         Op = "create"
-	OpStart          Op = "start"
-	OpStop           Op = "stop"
-	OpKill           Op = "kill"
-	OpDestroy        Op = "destroy"
-	OpSetLimits      Op = "set_limits"
-	OpSnapshot       Op = "snapshot"
-	OpRestore        Op = "restore"
-	OpDeleteSnapshot Op = "delete_snapshot"
-	OpListSnapshots  Op = "list_snapshots"
-	OpExec           Op = "exec"
+	OpList         Op = "list"
+	OpInfo         Op = "info"
+	OpCreate       Op = "create"
+	OpStart        Op = "start"
+	OpStop         Op = "stop"
+	OpKill         Op = "kill"
+	OpDestroy      Op = "destroy"
+	OpSetLimits    Op = "set_limits"
+	OpSetAutostart Op = "set_autostart"
+	OpExec         Op = "exec"
 )
 
 // ExecFunc produces the output of Mock.Exec.
@@ -50,12 +47,8 @@ type Mock struct {
 type mockContainer struct {
 	info      ContainerInfo
 	limits    Limits
-	snapshots []mockSnapshot
-}
-
-type mockSnapshot struct {
-	info   SnapshotInfo
-	limits Limits
+	autostart bool
+	mounts    []Mount
 }
 
 var _ ContainerBackend = (*Mock)(nil)
@@ -114,6 +107,24 @@ func (m *Mock) Limits(name core.ContainerName) (Limits, bool) {
 		return Limits{}, false
 	}
 	return c.limits, true
+}
+
+// Autostart returns the recorded autostart flag of a container.
+func (m *Mock) Autostart(name core.ContainerName) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.containers[name.String()]
+	return ok && c.autostart
+}
+
+// Mounts returns the volume mounts a container was created with.
+func (m *Mock) Mounts(name core.ContainerName) []Mount {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c, ok := m.containers[name.String()]; ok {
+		return slices.Clone(c.mounts)
+	}
+	return nil
 }
 
 // begin records the call, checks ctx and injected errors. Caller holds m.mu.
@@ -199,7 +210,7 @@ func (m *Mock) Create(ctx context.Context, spec CreateSpec) error {
 			Template:  spec.Template.String(),
 			GPU:       spec.GPU,
 		},
-		limits: spec.Limits,
+		limits: spec.Limits, autostart: spec.Autostart, mounts: slices.Clone(spec.Mounts),
 	}
 	return nil
 }
@@ -256,7 +267,7 @@ func (m *Mock) stop(ctx context.Context, op Op, name core.ContainerName) error {
 	return nil
 }
 
-// Destroy removes a stopped container and its snapshots.
+// Destroy removes a stopped container.
 func (m *Mock) Destroy(ctx context.Context, name core.ContainerName) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -289,88 +300,19 @@ func (m *Mock) SetLimits(ctx context.Context, name core.ContainerName, limits Li
 	return nil
 }
 
-func findSnapshot(c *mockContainer, snap core.SnapshotName) int {
-	return slices.IndexFunc(c.snapshots, func(s mockSnapshot) bool { return s.info.Name == snap.String() })
-}
-
-// Snapshot records a snapshot of the container's current limits.
-func (m *Mock) Snapshot(ctx context.Context, name core.ContainerName, snap core.SnapshotName) error {
+// SetAutostart records the autostart flag.
+func (m *Mock) SetAutostart(ctx context.Context, name core.ContainerName, autostart bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.begin(ctx, OpSnapshot); err != nil {
+	if err := m.begin(ctx, OpSetAutostart); err != nil {
 		return err
 	}
 	c, err := m.get(name)
 	if err != nil {
 		return err
 	}
-	if findSnapshot(c, snap) >= 0 {
-		return fmt.Errorf("%w: %s@%s", ErrSnapshotExists, name, snap)
-	}
-	c.snapshots = append(c.snapshots, mockSnapshot{
-		info:   SnapshotInfo{Name: snap.String(), CreatedAt: m.now()},
-		limits: c.limits,
-	})
+	c.autostart = autostart
 	return nil
-}
-
-// Restore rolls a stopped container back to a snapshot.
-func (m *Mock) Restore(ctx context.Context, name core.ContainerName, snap core.SnapshotName) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.begin(ctx, OpRestore); err != nil {
-		return err
-	}
-	c, err := m.get(name)
-	if err != nil {
-		return err
-	}
-	if c.info.State != StateStopped {
-		return wrongState(name, OpRestore, c.info.State)
-	}
-	i := findSnapshot(c, snap)
-	if i < 0 {
-		return fmt.Errorf("%w: %s@%s", ErrSnapshotNotFound, name, snap)
-	}
-	c.limits = c.snapshots[i].limits
-	return nil
-}
-
-// DeleteSnapshot removes a snapshot.
-func (m *Mock) DeleteSnapshot(ctx context.Context, name core.ContainerName, snap core.SnapshotName) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.begin(ctx, OpDeleteSnapshot); err != nil {
-		return err
-	}
-	c, err := m.get(name)
-	if err != nil {
-		return err
-	}
-	i := findSnapshot(c, snap)
-	if i < 0 {
-		return fmt.Errorf("%w: %s@%s", ErrSnapshotNotFound, name, snap)
-	}
-	c.snapshots = slices.Delete(c.snapshots, i, i+1)
-	return nil
-}
-
-// ListSnapshots returns a container's snapshots in creation order.
-func (m *Mock) ListSnapshots(ctx context.Context, name core.ContainerName) ([]SnapshotInfo, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.begin(ctx, OpListSnapshots); err != nil {
-		return nil, err
-	}
-	c, err := m.get(name)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]SnapshotInfo, len(c.snapshots))
-	for i, s := range c.snapshots {
-		out[i] = s.info
-	}
-	return out, nil
 }
 
 // Exec runs cmd via the configured ExecFunc. The container must be running.

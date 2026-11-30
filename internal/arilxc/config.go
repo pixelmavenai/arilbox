@@ -104,6 +104,52 @@ type ContainerConfig struct {
 	LogFile   string // absolute path chosen by the daemon
 	Nesting   bool   // M5; rejected for now
 	GPU       bool   // M5; rejected for now
+	Mounts    []Mount
+}
+
+// Mount bind-mounts a host directory (a data volume) into the container.
+type Mount struct {
+	HostPath string         // absolute, clean, chosen by the daemon
+	Path     core.MountPath // inside the container
+}
+
+// LimitItems renders the cgroup v2 limit items of l (SPEC §5.4). They are
+// used at create time and when limits change.
+func LimitItems(l Limits) ([]ConfigItem, error) {
+	if err := ValidateLimits(l); err != nil {
+		return nil, err
+	}
+	memory := "max"
+	if l.MemoryMB > 0 {
+		memory = mbToBytes(l.MemoryMB)
+	}
+	cpu := "max " + strconv.Itoa(cpuPeriod)
+	if l.Cores > 0 {
+		cpu = strconv.Itoa(l.Cores*cpuPeriod) + " " + strconv.Itoa(cpuPeriod)
+	}
+	pids := l.PidsMax
+	if pids == 0 {
+		pids = DefaultPidsMax
+	}
+	return []ConfigItem{
+		{"lxc.cgroup2.memory.max", memory},
+		{"lxc.cgroup2.memory.swap.max", mbToBytes(l.SwapMB)},
+		{"lxc.cgroup2.cpu.max", cpu},
+		{"lxc.cgroup2.pids.max", strconv.Itoa(pids)},
+	}, nil
+}
+
+// mountEntry renders an lxc.mount.entry for m. Neither path may contain
+// whitespace (the entry is fstab-formatted); the in-container path is
+// relative to the rootfs, as LXC expects.
+func mountEntry(m Mount) (string, error) {
+	if !filepath.IsAbs(m.HostPath) || filepath.Clean(m.HostPath) != m.HostPath || strings.ContainsAny(m.HostPath, " \t\n\r\x00,#") {
+		return "", fmt.Errorf("%w: volume host path %q", ErrInvalidConfig, m.HostPath)
+	}
+	if m.Path.String() == "" {
+		return "", fmt.Errorf("%w: empty mount path", ErrInvalidConfig)
+	}
+	return m.HostPath + " " + strings.TrimPrefix(m.Path.String(), "/") + " none bind,create=dir 0 0", nil
 }
 
 var bridgeRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,14}$`)
@@ -121,7 +167,8 @@ func RenderConfig(c ContainerConfig) ([]ConfigItem, error) {
 	if c.GPU {
 		return nil, fmt.Errorf("%w: GPU sharing (planned for M5)", ErrNotImplemented)
 	}
-	if err := ValidateLimits(c.Limits); err != nil {
+	limits, err := LimitItems(c.Limits)
+	if err != nil {
 		return nil, err
 	}
 	if !bridgeRe.MatchString(c.Bridge) {
@@ -131,18 +178,6 @@ func RenderConfig(c ContainerConfig) ([]ConfigItem, error) {
 		return nil, fmt.Errorf("%w: log file must be a clean absolute path", ErrInvalidConfig)
 	}
 
-	memory := "max"
-	if c.Limits.MemoryMB > 0 {
-		memory = mbToBytes(c.Limits.MemoryMB)
-	}
-	cpu := "max " + strconv.Itoa(cpuPeriod)
-	if c.Limits.Cores > 0 {
-		cpu = strconv.Itoa(c.Limits.Cores*cpuPeriod) + " " + strconv.Itoa(cpuPeriod)
-	}
-	pids := c.Limits.PidsMax
-	if pids == 0 {
-		pids = DefaultPidsMax
-	}
 	autostart := "0"
 	if c.Autostart {
 		autostart = "1"
@@ -160,13 +195,19 @@ func RenderConfig(c ContainerConfig) ([]ConfigItem, error) {
 		{"lxc.net.0.flags", "up"},
 		{"lxc.net.0.name", "eth0"},
 		{"lxc.net.0.hwaddr", "00:16:3e:xx:xx:xx"}, // LXC fills in random digits once, at save
-		{"lxc.cgroup2.memory.max", memory},
-		{"lxc.cgroup2.memory.swap.max", mbToBytes(c.Limits.SwapMB)},
-		{"lxc.cgroup2.cpu.max", cpu},
-		{"lxc.cgroup2.pids.max", strconv.Itoa(pids)},
-		{"lxc.start.auto", autostart},
-		{"lxc.log.file", c.LogFile},
-		{"lxc.log.level", "INFO"},
+	}
+	items = append(items, limits...)
+	items = append(items,
+		ConfigItem{"lxc.start.auto", autostart},
+		ConfigItem{"lxc.log.file", c.LogFile},
+		ConfigItem{"lxc.log.level", "INFO"},
+	)
+	for _, m := range c.Mounts {
+		e, err := mountEntry(m)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, ConfigItem{"lxc.mount.entry", e})
 	}
 	for _, it := range items {
 		if strings.ContainsAny(it.Value, "\n\r\x00#") || strings.ContainsAny(it.Key, "\n\r\x00# =") {
