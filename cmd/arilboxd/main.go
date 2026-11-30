@@ -36,6 +36,7 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/netx"
 	"github.com/pixelmavenai/arilbox/internal/storage"
 	"github.com/pixelmavenai/arilbox/internal/tlsx"
+	"github.com/pixelmavenai/arilbox/web"
 )
 
 const (
@@ -185,7 +186,7 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 	}
 	handler := api.New(api.Options{
 		Logger: log, Host: hostinfo.NewReader(), Containers: svc, Jobs: runner,
-		Auth: authn, Audit: audit.New(conn, nil), Version: version,
+		Auth: authn, Audit: audit.New(conn, nil), UI: web.Dist(), Version: version,
 	})
 
 	// Two long-running parts; the first to fail stops the other.

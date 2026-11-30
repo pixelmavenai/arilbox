@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -138,7 +140,8 @@ func TestRoutingErrors(t *testing.T) {
 		wantAllow string
 	}{
 		{"unknown api path", http.MethodGet, "/api/v1/nope", http.StatusNotFound, "not_found", ""},
-		{"root", http.MethodGet, "/", http.StatusNotFound, "not_found", ""},
+		{"api root", http.MethodGet, "/api", http.StatusNotFound, "not_found", ""},
+		{"post to the UI", http.MethodPost, "/", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
 		{"wrong method", http.MethodPost, "/api/v1/host", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
 		{"delete health", http.MethodDelete, "/api/v1/health", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
 	}
@@ -247,5 +250,54 @@ func TestHostStats(t *testing.T) {
 	want := `{"cpu_percent":12.3,"memory_total_bytes":68719476736,"memory_available_bytes":17179869184,"load":[0.5,1,1.5]}`
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
 		t.Errorf("stats = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestServeUI(t *testing.T) {
+	ui := fstest.MapFS{
+		"index.html":          {Data: []byte("<!doctype html><title>app</title>")},
+		"assets/app-1a2b.js":  {Data: []byte("console.log(1)")},
+		"assets/app-1a2b.css": {Data: []byte("body{}")},
+		".gitkeep":            {Data: []byte("")},
+	}
+	s := New(Options{Host: fakeHost{info: testHostInfo}, UI: ui})
+	for _, tc := range []struct {
+		path, wantBody, wantType, wantCache string
+	}{
+		{"/", "<!doctype html><title>app</title>", "text/html; charset=utf-8", "no-store"},
+		{"/containers/web", "<!doctype html><title>app</title>", "text/html; charset=utf-8", "no-store"},
+		{"/.gitkeep", "<!doctype html><title>app</title>", "text/html; charset=utf-8", "no-store"},
+		{"/../../etc/passwd", "<!doctype html><title>app</title>", "text/html; charset=utf-8", "no-store"},
+		{"/assets/app-1a2b.js", "console.log(1)", "text/javascript; charset=utf-8", "public, max-age=31536000, immutable"},
+		{"/assets/app-1a2b.css", "body{}", "text/css; charset=utf-8", "public, max-age=31536000, immutable"},
+	} {
+		rec := do(t, s, http.MethodGet, tc.path)
+		if rec.Code != http.StatusOK || rec.Body.String() != tc.wantBody {
+			t.Errorf("GET %s = %d %q", tc.path, rec.Code, rec.Body)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != tc.wantType {
+			t.Errorf("GET %s Content-Type = %q, want %q", tc.path, ct, tc.wantType)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != tc.wantCache {
+			t.Errorf("GET %s Cache-Control = %q, want %q", tc.path, cc, tc.wantCache)
+		}
+		if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self';") ||
+			!strings.Contains(csp, "frame-ancestors 'none'") {
+			t.Errorf("GET %s CSP = %q", tc.path, csp)
+		}
+	}
+	// API paths are never answered by the UI.
+	if rec := do(t, s, http.MethodGet, "/api/v1/nope"); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown API path = %d", rec.Code)
+	}
+}
+
+func TestUINotBuilt(t *testing.T) {
+	for _, ui := range []fs.FS{nil, fstest.MapFS{".gitkeep": {}}} {
+		s := New(Options{Host: fakeHost{info: testHostInfo}, UI: ui})
+		rec := do(t, s, http.MethodGet, "/")
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "not built") {
+			t.Errorf("UI %v: GET / = %d %q", ui, rec.Code, rec.Body)
+		}
 	}
 }

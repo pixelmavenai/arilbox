@@ -2,7 +2,8 @@
 /.dev/
 
 # Frontend build output and deps
-/web/dist/
+/web/dist/*
+!/web/dist/.gitkeep
 /web/node_modules/
 
 # Binaries

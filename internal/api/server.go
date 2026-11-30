@@ -3,8 +3,10 @@ package api
 
 import (
 	"context"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/pixelmavenai/arilbox/internal/arilxc"
@@ -52,6 +54,7 @@ type Options struct {
 	Auth       AuthService
 	Audit      Auditor       // nil: no audit records (tests only)
 	Limiter    *auth.Limiter // nil: a default limiter
+	UI         fs.FS         // built web UI (web.Dist()); nil serves a "not built" page
 	Version    string        // platform version reported by GET /host
 	// SSEHeartbeat is the interval of keep-alive comments on event streams
 	// (default 15s).
@@ -67,6 +70,7 @@ type Server struct {
 	auth         AuthService
 	audit        Auditor
 	limiter      *auth.Limiter
+	ui           fs.FS
 	version      string
 	sseHeartbeat time.Duration
 	mux          *http.ServeMux
@@ -83,6 +87,7 @@ func New(opts Options) *Server {
 		auth:         opts.Auth,
 		audit:        opts.Audit,
 		limiter:      opts.Limiter,
+		ui:           opts.UI,
 		version:      opts.Version,
 		sseHeartbeat: opts.SSEHeartbeat,
 		mux:          http.NewServeMux(),
@@ -145,6 +150,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // dispatch routes the request through the mux, turning the mux's plain-text
 // 404 and 405 responses into the standard JSON error body.
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api" && !strings.HasPrefix(r.URL.Path, "/api/") {
+		s.serveUI(w, r)
+		return
+	}
 	h, pattern := s.mux.Handler(r)
 	if pattern != "" {
 		s.mux.ServeHTTP(w, r)

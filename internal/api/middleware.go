@@ -107,6 +107,14 @@ func (s *Server) withRecover(next http.Handler) http.Handler {
 // CSRFHeader must be sent with value "1" on every mutating request (SPEC §12).
 const CSRFHeader = "X-Arilbox-Request"
 
+// contentSecurityPolicy allows only the daemon's own scripts and
+// connections (including the console WebSocket). Inline styles are allowed
+// because xterm.js and Svelte set element styles at runtime; inline scripts
+// are not.
+const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; " +
+	"form-action 'self'; frame-ancestors 'none'"
+
 // withSecurityHeaders sets headers that apply to every API response.
 func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +123,7 @@ func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		next.ServeHTTP(w, r)
 	})
 }
