@@ -25,7 +25,15 @@ type Record struct {
 	Autostart   bool
 	AppID       string
 	Description string
+	Volumes     []VolumeRecord
 	CreatedAt   time.Time
+}
+
+// VolumeRecord is a data volume as requested at create time.
+type VolumeRecord struct {
+	Name   string `json:"name"`
+	SizeGB int    `json:"size_gb"`
+	Path   string `json:"path"` // mount path inside the container
 }
 
 // Store persists container metadata.
@@ -53,16 +61,46 @@ func (s *Store) Insert(ctx context.Context, r Record) error {
 	if err != nil {
 		return err
 	}
+	vols, err := volumesJSON(r.Volumes)
+	if err != nil {
+		return err
+	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO containers (name, storage, template, limits, bridge, gpu, nesting, autostart, app_id, description, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO containers (name, storage, template, limits, bridge, gpu, nesting, autostart, app_id, description, volumes, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Name, r.Storage, r.Template, string(limits), r.Bridge, r.GPU, r.Nesting, r.Autostart, r.AppID, r.Description,
-		db.FormatTime(r.CreatedAt))
+		vols, db.FormatTime(r.CreatedAt))
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return fmt.Errorf("%w: %s", arilxc.ErrExists, r.Name)
 		}
 		return fmt.Errorf("insert container %s: %w", r.Name, err)
+	}
+	return nil
+}
+
+func volumesJSON(v []VolumeRecord) (string, error) {
+	if v == nil {
+		v = []VolumeRecord{}
+	}
+	b, err := json.Marshal(v)
+	return string(b), err
+}
+
+// Update saves the changeable fields (limits, autostart, description) of an
+// existing record; a missing record is errNoRecord.
+func (s *Store) Update(ctx context.Context, r Record) error {
+	limits, err := json.Marshal(limitsJSON(r.Limits))
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE containers SET limits = ?, autostart = ?, description = ? WHERE name = ?`,
+		string(limits), r.Autostart, r.Description, r.Name)
+	if err != nil {
+		return fmt.Errorf("update container %s: %w", r.Name, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: %s", errNoRecord, r.Name)
 	}
 	return nil
 }
@@ -75,15 +113,15 @@ func (s *Store) Delete(ctx context.Context, name string) error {
 	return nil
 }
 
-const recordColumns = `name, storage, template, limits, bridge, gpu, nesting, autostart, app_id, description, created_at`
+const recordColumns = `name, storage, template, limits, bridge, gpu, nesting, autostart, app_id, description, volumes, created_at`
 
 func scanRecord(row interface{ Scan(...any) error }) (Record, error) {
 	var (
-		r               Record
-		limits, created string
+		r                     Record
+		limits, vols, created string
 	)
 	if err := row.Scan(&r.Name, &r.Storage, &r.Template, &limits, &r.Bridge, &r.GPU, &r.Nesting, &r.Autostart,
-		&r.AppID, &r.Description, &created); err != nil {
+		&r.AppID, &r.Description, &vols, &created); err != nil {
 		return Record{}, err
 	}
 	var l limitsJSON
@@ -91,6 +129,9 @@ func scanRecord(row interface{ Scan(...any) error }) (Record, error) {
 		return Record{}, fmt.Errorf("decode limits of %s: %w", r.Name, err)
 	}
 	r.Limits = arilxc.Limits(l)
+	if err := json.Unmarshal([]byte(vols), &r.Volumes); err != nil {
+		return Record{}, fmt.Errorf("decode volumes of %s: %w", r.Name, err)
+	}
 	var err error
 	if r.CreatedAt, err = db.ParseTime(created); err != nil {
 		return Record{}, err

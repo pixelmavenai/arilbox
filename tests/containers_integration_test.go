@@ -284,7 +284,7 @@ func TestContainerLifecycle(t *testing.T) {
 	}
 
 	// Delete: nothing left.
-	id, err = e.svc.Delete(context.Background(), name, false)
+	id, err = e.svc.Delete(context.Background(), name, false, false)
 	e.mustSucceed(t, "delete", id, err, 3*time.Minute)
 	testutil.AssertNoLeftovers(t, raw)
 }

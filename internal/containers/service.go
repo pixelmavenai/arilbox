@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/pixelmavenai/arilbox/internal/arilxc"
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
+	"github.com/pixelmavenai/arilbox/internal/storage"
 )
 
 // Job kinds.
@@ -23,7 +25,15 @@ const (
 	KindStop    jobs.Kind = "container.stop"
 	KindRestart jobs.Kind = "container.restart"
 	KindDelete  jobs.Kind = "container.delete"
+	KindUpdate  jobs.Kind = "container.update"
+	// Snapshot jobs (M4).
+	KindSnapshot       jobs.Kind = "container.snapshot"
+	KindRestore        jobs.Kind = "container.restore"
+	KindSnapshotDelete jobs.Kind = "container.snapshot_delete"
 )
+
+// MaxVolumes bounds the volumes of one container.
+const MaxVolumes = 16
 
 // Errors returned by the service (in addition to the arilxc ones).
 var (
@@ -39,6 +49,20 @@ type Storage interface {
 	CreateContainerFS(ctx context.Context, pool string, name core.ContainerName, mountpoint string) error
 	DestroyContainerFS(ctx context.Context, pool string, name core.ContainerName) error
 	ContainerFSExists(ctx context.Context, pool string, name core.ContainerName) (bool, error)
+	SetQuota(ctx context.Context, pool string, name core.ContainerName, gb int) error
+	DiskUsed(ctx context.Context, pool string, name core.ContainerName) (uint64, error)
+
+	VolumePath(name core.ContainerName, vol core.VolumeName) string
+	CreateVolume(ctx context.Context, pool string, name core.ContainerName, v storage.VolumeSpec, uid, gid int) (adopted bool, err error)
+	DestroyVolume(ctx context.Context, pool string, name core.ContainerName, vol core.VolumeName) error
+	DestroyVolumes(ctx context.Context, pool string, name core.ContainerName) error
+	Volumes(ctx context.Context, pool string, name core.ContainerName) ([]storage.Volume, error)
+
+	Snapshots(ctx context.Context, pool string, name core.ContainerName) ([]storage.Snapshot, error)
+	CreateSnapshot(ctx context.Context, pool string, name core.ContainerName, snap core.SnapshotName, includeVolumes bool) error
+	DeleteSnapshot(ctx context.Context, pool string, name core.ContainerName, snap core.SnapshotName) error
+	NewerSnapshots(ctx context.Context, pool string, name core.ContainerName, snap core.SnapshotName) ([]string, error)
+	Rollback(ctx context.Context, pool string, name core.ContainerName, snap core.SnapshotName, discardNewer bool) error
 }
 
 // Runner is what the service needs from the job runner.
@@ -92,6 +116,16 @@ type Container struct {
 	Nesting     bool
 	Autostart   bool
 	Description string
+	Volumes     []VolumeInfo
+	// DiskUsedBytes is the rootfs usage; filled in by Get only (List skips
+	// the per-container ZFS calls).
+	DiskUsedBytes uint64
+}
+
+// VolumeInfo is a volume as shown to clients.
+type VolumeInfo struct {
+	VolumeRecord
+	UsedBytes uint64
 }
 
 func merge(r Record, info arilxc.ContainerInfo, found bool) Container {
@@ -111,7 +145,16 @@ func merge(r Record, info arilxc.ContainerInfo, found bool) Container {
 		Nesting:       r.Nesting,
 		Autostart:     r.Autostart,
 		Description:   r.Description,
+		Volumes:       volumeInfos(r.Volumes),
 	}
+}
+
+func volumeInfos(recs []VolumeRecord) []VolumeInfo {
+	out := make([]VolumeInfo, len(recs))
+	for i, v := range recs {
+		out[i] = VolumeInfo{VolumeRecord: v}
+	}
+	return out
 }
 
 // List returns all managed containers sorted by name.
@@ -146,13 +189,45 @@ func (s *Service) Get(ctx context.Context, name core.ContainerName) (Container, 
 		return Container{}, err
 	}
 	info, err := s.o.Backend.Info(ctx, name)
+	var c Container
 	switch {
 	case errors.Is(err, arilxc.ErrNotFound):
-		return merge(r, arilxc.ContainerInfo{}, false), nil
+		c = merge(r, arilxc.ContainerInfo{}, false)
 	case err != nil:
 		return Container{}, err
+	default:
+		c = merge(r, info, true)
 	}
-	return merge(r, info, true), nil
+	s.addUsage(ctx, &c)
+	return c, nil
+}
+
+// addUsage fills in disk and volume usage. Usage is informational: a ZFS
+// error is logged and leaves the numbers at zero.
+func (s *Service) addUsage(ctx context.Context, c *Container) {
+	name, err := core.ParseContainerName(c.Name)
+	if err != nil {
+		return
+	}
+	if used, err := s.o.Storage.DiskUsed(ctx, c.Storage, name); err == nil {
+		c.DiskUsedBytes = used
+	} else {
+		s.o.Logger.DebugContext(ctx, "disk usage unavailable", slog.String("name", c.Name), slog.String("error", err.Error()))
+	}
+	if len(c.Volumes) == 0 {
+		return
+	}
+	vols, err := s.o.Storage.Volumes(ctx, c.Storage, name)
+	if err != nil {
+		return
+	}
+	for i := range c.Volumes {
+		for _, v := range vols {
+			if v.Name == c.Volumes[i].Name {
+				c.Volumes[i].UsedBytes = v.UsedBytes
+			}
+		}
+	}
 }
 
 // Console opens an interactive root shell in a running managed container.
@@ -201,8 +276,43 @@ type CreateRequest struct {
 	GPU         bool
 	Nesting     bool
 	Autostart   bool
-	Volumes     int // number of requested volumes (M4)
+	Volumes     []VolumeRequest
 	Description string
+}
+
+// VolumeRequest is one data volume to create (or adopt) with a container.
+type VolumeRequest struct {
+	Name   core.VolumeName
+	SizeGB int // 0 = no limit
+	Path   core.MountPath
+}
+
+// validateVolumes checks count, sizes and that names and mount paths are
+// unique and not nested in each other (bind mount order would matter).
+func validateVolumes(vols []VolumeRequest) error {
+	if len(vols) > MaxVolumes {
+		return invalid("at most %d volumes", MaxVolumes)
+	}
+	names := map[string]bool{}
+	for i, v := range vols {
+		if v.Name.String() == "" || v.Path.String() == "" {
+			return invalid("volume %d: name and mount are required", i+1)
+		}
+		if v.SizeGB < 0 || v.SizeGB > arilxc.MaxDiskGB {
+			return fmt.Errorf("%w: volume %s: size_gb must be 0-%d", arilxc.ErrInvalidLimits, v.Name, arilxc.MaxDiskGB)
+		}
+		if names[v.Name.String()] {
+			return invalid("volume name %s is used twice", v.Name)
+		}
+		names[v.Name.String()] = true
+		for _, w := range vols[:i] {
+			a, b := v.Path.String(), w.Path.String()
+			if a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/") {
+				return invalid("volume mounts %s and %s overlap", b, a)
+			}
+		}
+	}
+	return nil
 }
 
 func invalid(format string, args ...any) error {
@@ -211,7 +321,9 @@ func invalid(format string, args ...any) error {
 
 // Create validates req, checks for conflicts and submits the create job.
 //
-// Steps: create_dataset → create_rootfs → record.
+// Steps: create_dataset (+ quota) → create_volumes → create_rootfs → record.
+// A volume kept from an earlier container with this name is adopted with
+// its data; undoing a failed create removes only volumes it created.
 func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error) {
 	if req.Name.IsZero() {
 		return "", invalid("name is required")
@@ -221,10 +333,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error)
 		return "", fmt.Errorf("%w: gpu (planned for M5)", ErrNotImplemented)
 	case req.Nesting:
 		return "", fmt.Errorf("%w: nesting (planned for M5)", ErrNotImplemented)
-	case req.Volumes > 0:
-		return "", fmt.Errorf("%w: volumes (planned for M4)", ErrNotImplemented)
-	case req.Limits.DiskGB > 0:
-		return "", fmt.Errorf("%w: disk_gb quotas (planned for M4)", ErrNotImplemented)
+	}
+	if err := validateVolumes(req.Volumes); err != nil {
+		return "", err
 	}
 	distro, release := req.Distro, req.Release
 	if distro == "" && release == "" {
@@ -261,6 +372,13 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error)
 		return "", err
 	}
 
+	name := req.Name
+	var mounts []arilxc.Mount
+	var volRecs []VolumeRecord
+	for _, v := range req.Volumes {
+		mounts = append(mounts, arilxc.Mount{HostPath: s.o.Storage.VolumePath(name, v.Name), Path: v.Path})
+		volRecs = append(volRecs, VolumeRecord{Name: v.Name.String(), SizeGB: v.SizeGB, Path: v.Path.String()})
+	}
 	spec := arilxc.CreateSpec{
 		Name:      req.Name,
 		Template:  tpl,
@@ -268,23 +386,60 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error)
 		Limits:    req.Limits,
 		Network:   arilxc.Network{Bridge: s.o.Bridge, Mode: "dhcp"},
 		Autostart: req.Autostart,
+		Mounts:    mounts,
 	}
 	rec := Record{
 		Name: req.Name.String(), Storage: pool, Template: tpl.String(), Limits: req.Limits,
-		Bridge: s.o.Bridge, Autostart: req.Autostart, Description: req.Description,
+		Bridge: s.o.Bridge, Autostart: req.Autostart, Description: req.Description, Volumes: volRecs,
 	}
-	name := req.Name
+	vols := req.Volumes
+	var createdVols []core.VolumeName // to undo; adopted volumes are kept
 	steps := []jobs.Step{
 		jobs.StepFunc{
 			StepID: "create_dataset", StepLabel: "Creating storage",
 			RunFn: func(ctx context.Context, jc *jobs.Ctx) error {
-				return s.o.Storage.CreateContainerFS(ctx, pool, name, s.o.RootfsPath(name))
+				if err := s.o.Storage.CreateContainerFS(ctx, pool, name, s.o.RootfsPath(name)); err != nil {
+					return err
+				}
+				if gb := req.Limits.DiskGB; gb > 0 {
+					jc.Logf("Disk quota: %d GiB", gb)
+					return s.o.Storage.SetQuota(ctx, pool, name, gb)
+				}
+				return nil
 			},
 			// Tears down everything, including a half-created LXC definition
 			// left by a failed create_rootfs: the dataset must go first, since
 			// LXC cannot remove a rootfs that is still a mountpoint.
 			CompensateFn: func(ctx context.Context, jc *jobs.Ctx) error {
 				return s.destroyAll(ctx, jc, name, pool)
+			},
+		},
+		jobs.StepFunc{
+			StepID: "create_volumes", StepLabel: "Creating volumes",
+			RunFn: func(ctx context.Context, jc *jobs.Ctx) error {
+				for _, v := range vols {
+					adopted, err := s.o.Storage.CreateVolume(ctx, pool, name,
+						storage.VolumeSpec{Name: v.Name, SizeGB: v.SizeGB}, arilxc.ContainerRootHostID, arilxc.ContainerRootHostID)
+					if !adopted && err == nil {
+						createdVols = append(createdVols, v.Name)
+					}
+					if err != nil {
+						return err
+					}
+					if adopted {
+						jc.Logf("Volume %s: reusing the kept volume and its data", v.Name)
+					} else {
+						jc.Logf("Volume %s: created, mounted at %s", v.Name, v.Path)
+					}
+				}
+				return nil
+			},
+			CompensateFn: func(ctx context.Context, jc *jobs.Ctx) error {
+				var errs []error
+				for _, v := range createdVols {
+					errs = append(errs, s.o.Storage.DestroyVolume(ctx, pool, name, v))
+				}
+				return errors.Join(errs...)
 			},
 		},
 		jobs.StepFunc{
@@ -480,10 +635,12 @@ func (s *Service) Restart(ctx context.Context, name core.ContainerName) (string,
 }
 
 // Delete submits a delete job. A running container needs force (it is then
-// killed). Deletion cannot be undone, so its steps have no compensation.
+// killed). With keepVolumes the volume datasets survive (a container
+// created later with the same name and volume names adopts them).
+// Deletion cannot be undone, so its steps have no compensation.
 //
-// Steps: [kill] → destroy → forget.
-func (s *Service) Delete(ctx context.Context, name core.ContainerName, force bool) (string, error) {
+// Steps: [kill] → destroy → [destroy_volumes] → forget.
+func (s *Service) Delete(ctx context.Context, name core.ContainerName, force, keepVolumes bool) (string, error) {
 	c, err := s.managed(ctx, name)
 	if err != nil {
 		return "", err
@@ -504,6 +661,22 @@ func (s *Service) Delete(ctx context.Context, name core.ContainerName, force boo
 			StepID: "destroy", StepLabel: "Deleting container and storage",
 			RunFn: func(ctx context.Context, jc *jobs.Ctx) error { return s.destroyAll(ctx, jc, name, pool) },
 		},
+	)
+	if keepVolumes {
+		steps = append(steps, jobs.StepFunc{
+			StepID: "keep_volumes", StepLabel: "Keeping volumes",
+			RunFn: func(ctx context.Context, jc *jobs.Ctx) error {
+				jc.Logf("Volumes are kept; a new container named %s with the same volume names reuses them", name)
+				return nil
+			},
+		})
+	} else {
+		steps = append(steps, jobs.StepFunc{
+			StepID: "destroy_volumes", StepLabel: "Deleting volumes",
+			RunFn: func(ctx context.Context, jc *jobs.Ctx) error { return s.o.Storage.DestroyVolumes(ctx, pool, name) },
+		})
+	}
+	steps = append(steps,
 		jobs.StepFunc{
 			StepID: "forget", StepLabel: "Removing container record",
 			RunFn: func(ctx context.Context, jc *jobs.Ctx) error { return s.o.Store.Delete(ctx, name.String()) },

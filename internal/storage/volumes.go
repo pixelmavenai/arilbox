@@ -177,6 +177,26 @@ func (m *Manager) DestroyVolumes(ctx context.Context, poolName string, name core
 	return nil
 }
 
+// DestroyVolume destroys one volume (and its snapshots); missing is success.
+// Used to undo a failed create without touching volumes kept from before.
+func (m *Manager) DestroyVolume(ctx context.Context, poolName string, name core.ContainerName, vol core.VolumeName) error {
+	if err := m.CanHostContainers(poolName); err != nil {
+		return err
+	}
+	if name.IsZero() || vol.String() == "" {
+		return fmt.Errorf("%w: empty container or volume name", core.ErrInvalidName)
+	}
+	ds := VolumeDataset(m.pools[poolName], name, vol)
+	ok, err := m.exists(ctx, ds)
+	if err != nil || !ok {
+		return err
+	}
+	if _, err := m.run.Run(ctx, zfsDestroySpec(ds)); err != nil {
+		return fmt.Errorf("destroy volume %s: %w", ds, err)
+	}
+	return nil
+}
+
 // Volumes lists a container's volumes, sorted by name.
 func (m *Manager) Volumes(ctx context.Context, poolName string, name core.ContainerName) ([]Volume, error) {
 	if err := m.CanHostContainers(poolName); err != nil {

@@ -29,9 +29,13 @@ var (
 
 // ID mapping for unprivileged containers (SPEC §5.3). Fixed in v1.
 const (
-	idmapHostStart = 100000
+	idmapHostStart = ContainerRootHostID
 	idmapCount     = 65536
 	cpuPeriod      = 100000
+	// ContainerRootHostID is the host uid and gid of root inside every
+	// container (the start of the lxc.idmap range). Volume roots are
+	// handed to it so the container can use them.
+	ContainerRootHostID = 100000
 	// DefaultPidsMax applies when Limits.PidsMax is zero (SPEC §5.4).
 	DefaultPidsMax = 4096
 	// IncludeDir is the only directory lxc.include may point into: the
@@ -44,9 +48,10 @@ const (
 	maxCores    = 1024
 	minMemoryMB = 64
 	maxMemoryMB = 16 << 20 // 16 TiB
-	maxDiskGB   = 1 << 20  // 1 PiB
-	minPids     = 16
-	maxPids     = 4194304
+	// MaxDiskGB bounds disk quotas and volume sizes (1 PiB).
+	MaxDiskGB = 1 << 20
+	minPids   = 16
+	maxPids   = 4194304
 )
 
 // allowedTemplates is the template allow-list (SPEC §5.5).
@@ -83,7 +88,7 @@ func ValidateLimits(l Limits) error {
 	check(l.MemoryMB == 0 || (l.MemoryMB >= minMemoryMB && l.MemoryMB <= maxMemoryMB),
 		"memory_mb must be 0 or %d-%d", minMemoryMB, maxMemoryMB)
 	check(l.SwapMB >= 0 && l.SwapMB <= maxMemoryMB, "swap_mb must be 0-%d", maxMemoryMB)
-	check(l.DiskGB >= 0 && l.DiskGB <= maxDiskGB, "disk_gb must be 0-%d", maxDiskGB)
+	check(l.DiskGB >= 0 && l.DiskGB <= MaxDiskGB, "disk_gb must be 0-%d", MaxDiskGB)
 	check(l.PidsMax == 0 || (l.PidsMax >= minPids && l.PidsMax <= maxPids), "pids_max must be 0 or %d-%d", minPids, maxPids)
 	return errors.Join(errs...)
 }

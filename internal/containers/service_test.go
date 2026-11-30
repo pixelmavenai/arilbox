@@ -14,70 +14,13 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/db"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
 	"github.com/pixelmavenai/arilbox/internal/storage"
+	"github.com/pixelmavenai/arilbox/internal/storage/storagetest"
 )
-
-// fakeStorage tracks container datasets in memory.
-type fakeStorage struct {
-	mu         sync.Mutex
-	datasets   map[string]bool
-	failCreate error
-	failDel    error
-	ops        []string
-}
-
-func newFakeStorage() *fakeStorage { return &fakeStorage{datasets: map[string]bool{}} }
-
-func (f *fakeStorage) CanHostContainers(pool string) error {
-	switch pool {
-	case "local-zfs":
-		return nil
-	case "local-dir":
-		return storage.ErrNotImplemented
-	}
-	return storage.ErrPoolNotFound
-}
-
-func (f *fakeStorage) CreateContainerFS(_ context.Context, pool string, name core.ContainerName, mount string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.ops = append(f.ops, "create:"+name.String()+"@"+mount)
-	if f.failCreate != nil {
-		return f.failCreate
-	}
-	if f.datasets[name.String()] {
-		return storage.ErrDatasetExists
-	}
-	f.datasets[name.String()] = true
-	return nil
-}
-
-func (f *fakeStorage) DestroyContainerFS(_ context.Context, _ string, name core.ContainerName) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.ops = append(f.ops, "destroy:"+name.String())
-	if f.failDel != nil {
-		return f.failDel
-	}
-	delete(f.datasets, name.String())
-	return nil
-}
-
-func (f *fakeStorage) ContainerFSExists(_ context.Context, _ string, name core.ContainerName) (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.datasets[name.String()], nil
-}
-
-func (f *fakeStorage) has(name string) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.datasets[name]
-}
 
 type fixture struct {
 	svc     *Service
 	mock    *arilxc.Mock
-	storage *fakeStorage
+	storage *storagetest.Fake
 	runner  *jobs.Runner
 	store   *Store
 }
@@ -95,7 +38,7 @@ func newFixture(t *testing.T) *fixture {
 	runner.Start(rctx)
 	t.Cleanup(func() { cancel(); runner.Wait() })
 
-	f := &fixture{mock: arilxc.NewMock(), storage: newFakeStorage(), runner: runner, store: NewStore(conn)}
+	f := &fixture{mock: arilxc.NewMock(), storage: storagetest.New(), runner: runner, store: NewStore(conn)}
 	f.svc = New(Options{
 		Backend:        f.mock,
 		Storage:        f.storage,
@@ -107,6 +50,24 @@ func newFixture(t *testing.T) *fixture {
 		RootfsPath:     func(n core.ContainerName) string { return "/var/lib/lxc/" + n.String() + "/rootfs" },
 	})
 	return f
+}
+
+func vn(t *testing.T, s string) core.VolumeName {
+	t.Helper()
+	v, err := core.ParseVolumeName(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func mp(t *testing.T, s string) core.MountPath {
+	t.Helper()
+	p, err := core.ParseMountPath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func cn(t *testing.T, s string) core.ContainerName {
@@ -160,14 +121,14 @@ func TestCreateHappyPath(t *testing.T) {
 	for _, s := range j.Steps {
 		stepIDs = append(stepIDs, s.ID)
 	}
-	if !slices.Equal(stepIDs, []string{"create_dataset", "create_rootfs", "record"}) {
+	if !slices.Equal(stepIDs, []string{"create_dataset", "create_volumes", "create_rootfs", "record"}) {
 		t.Errorf("steps = %v", stepIDs)
 	}
-	if !f.storage.has("web") {
+	if !f.storage.Has("web") {
 		t.Error("dataset not created")
 	}
-	if f.storage.ops[0] != "create:web@/var/lib/lxc/web/rootfs" {
-		t.Errorf("storage op = %s", f.storage.ops[0])
+	if f.storage.Ops()[0] != "create:web@/var/lib/lxc/web/rootfs" {
+		t.Errorf("storage op = %s", f.storage.Ops()[0])
 	}
 	c, err := f.svc.Get(ctx, cn(t, "web"))
 	if err != nil {
@@ -189,7 +150,7 @@ func TestCreateCompensation(t *testing.T) {
 		wantStep string
 		wantCode string
 	}{
-		{"dataset fails", func(f *fixture) { f.storage.failCreate = errors.New("zfs down") }, "create_dataset", jobs.CodeStepFailed},
+		{"dataset fails", func(f *fixture) { f.storage.FailCreate = errors.New("zfs down") }, "create_dataset", jobs.CodeStepFailed},
 		{"rootfs fails", func(f *fixture) { f.mock.FailOn(arilxc.OpCreate, arilxc.ErrTemplateDownload) }, "create_rootfs", "template_download_failed"},
 	}
 	for _, tt := range tests {
@@ -204,7 +165,7 @@ func TestCreateCompensation(t *testing.T) {
 			if j.Status != jobs.StatusFailed || j.ErrorStep != tt.wantStep || j.ErrorCode != tt.wantCode {
 				t.Fatalf("job status=%s step=%s code=%s", j.Status, j.ErrorStep, j.ErrorCode)
 			}
-			if f.storage.has("web") {
+			if f.storage.Has("web") {
 				t.Error("dataset left behind")
 			}
 			if _, err := f.mock.Info(context.Background(), cn(t, "web")); !errors.Is(err, arilxc.ErrNotFound) {
@@ -247,14 +208,14 @@ func TestCreateRecordFailureRollsBackContainerAndDataset(t *testing.T) {
 			t.Errorf("step %s = %s, want compensated", s.ID, s.Status)
 		}
 	}
-	if f.storage.has("race") {
+	if f.storage.Has("race") {
 		t.Error("dataset left behind")
 	}
 	if _, err := f.mock.Info(context.Background(), cn(t, "race")); !errors.Is(err, arilxc.ErrNotFound) {
 		t.Error("container left behind")
 	}
 	// Destroy order: dataset first, then LXC (never delete a mounted fs).
-	ops := f.storage.ops
+	ops := f.storage.Ops()
 	if !slices.Contains(ops, "destroy:race") {
 		t.Errorf("storage ops = %v", ops)
 	}
@@ -266,7 +227,7 @@ func TestCreateValidation(t *testing.T) {
 	if err := f.mock.Create(ctx, arilxc.CreateSpec{Name: cn(t, "unmanaged")}); err != nil {
 		t.Fatal(err)
 	}
-	f.storage.datasets["leftover"] = true
+	f.storage.AddDataset("leftover")
 	f.create(t, "taken")
 
 	tests := []struct {
@@ -277,8 +238,14 @@ func TestCreateValidation(t *testing.T) {
 		{"zero name", CreateRequest{}, ErrInvalidRequest},
 		{"gpu", CreateRequest{Name: cn(t, "a"), GPU: true}, ErrNotImplemented},
 		{"nesting", CreateRequest{Name: cn(t, "a"), Nesting: true}, ErrNotImplemented},
-		{"volumes", CreateRequest{Name: cn(t, "a"), Volumes: 1}, ErrNotImplemented},
-		{"disk quota", CreateRequest{Name: cn(t, "a"), Limits: arilxc.Limits{DiskGB: 10}}, ErrNotImplemented},
+		{"too many volumes", CreateRequest{Name: cn(t, "a"), Volumes: make([]VolumeRequest, MaxVolumes+1)}, ErrInvalidRequest},
+		{"volume without path", CreateRequest{Name: cn(t, "a"), Volumes: []VolumeRequest{{Name: vn(t, "data")}}}, ErrInvalidRequest},
+		{"duplicate volume", CreateRequest{Name: cn(t, "a"), Volumes: []VolumeRequest{
+			{Name: vn(t, "data"), Path: mp(t, "/a")}, {Name: vn(t, "data"), Path: mp(t, "/b")}}}, ErrInvalidRequest},
+		{"nested mounts", CreateRequest{Name: cn(t, "a"), Volumes: []VolumeRequest{
+			{Name: vn(t, "a"), Path: mp(t, "/srv")}, {Name: vn(t, "b"), Path: mp(t, "/srv/x")}}}, ErrInvalidRequest},
+		{"huge volume", CreateRequest{Name: cn(t, "a"), Volumes: []VolumeRequest{
+			{Name: vn(t, "a"), Path: mp(t, "/srv"), SizeGB: arilxc.MaxDiskGB + 1}}}, arilxc.ErrInvalidLimits},
 		{"bad template", CreateRequest{Name: cn(t, "a"), Distro: "debian", Release: "12"}, arilxc.ErrInvalidTemplate},
 		{"half template", CreateRequest{Name: cn(t, "a"), Distro: "debian"}, arilxc.ErrInvalidTemplate},
 		{"unknown pool", CreateRequest{Name: cn(t, "a"), Storage: "nope"}, storage.ErrPoolNotFound},
@@ -356,7 +323,7 @@ func TestLifecycle(t *testing.T) {
 	if _, err := f.svc.Start(ctx, name); !errors.Is(err, arilxc.ErrWrongState) {
 		t.Errorf("Start running = %v, want ErrWrongState", err)
 	}
-	if _, err := f.svc.Delete(ctx, name, false); !errors.Is(err, arilxc.ErrWrongState) {
+	if _, err := f.svc.Delete(ctx, name, false, false); !errors.Is(err, arilxc.ErrWrongState) {
 		t.Errorf("Delete running without force = %v, want ErrWrongState", err)
 	}
 
@@ -379,15 +346,15 @@ func TestLifecycle(t *testing.T) {
 		t.Fatalf("stop job = %s", j.Status)
 	}
 
-	id, err = f.svc.Delete(ctx, name, false)
+	id, err = f.svc.Delete(ctx, name, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	j = f.wait(t, id)
-	if j.Status != jobs.StatusSucceeded || len(j.Steps) != 2 {
+	if j.Status != jobs.StatusSucceeded || len(j.Steps) != 3 {
 		t.Fatalf("delete job = %s with %d steps", j.Status, len(j.Steps))
 	}
-	if f.storage.has("web") {
+	if f.storage.Has("web") {
 		t.Error("dataset left after delete")
 	}
 	if _, err := f.svc.Get(ctx, name); !errors.Is(err, arilxc.ErrNotFound) {
@@ -406,7 +373,7 @@ func TestForceDeleteRunning(t *testing.T) {
 	if j := f.wait(t, must(t)(f.svc.Start(ctx, name))); j.Status != jobs.StatusSucceeded {
 		t.Fatal("start failed")
 	}
-	j := f.wait(t, must(t)(f.svc.Delete(ctx, name, true)))
+	j := f.wait(t, must(t)(f.svc.Delete(ctx, name, true, false)))
 	if j.Status != jobs.StatusSucceeded || j.Steps[0].ID != "kill" {
 		t.Fatalf("force delete = %s, first step %s", j.Status, j.Steps[0].ID)
 	}
@@ -421,7 +388,7 @@ func TestDeleteGhostRecord(t *testing.T) {
 	if err := f.store.Insert(ctx, Record{Name: "ghost", Storage: "local-zfs", CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	j := f.wait(t, must(t)(f.svc.Delete(ctx, cn(t, "ghost"), false)))
+	j := f.wait(t, must(t)(f.svc.Delete(ctx, cn(t, "ghost"), false, false)))
 	if j.Status != jobs.StatusSucceeded {
 		t.Fatalf("delete ghost = %s %s", j.Status, j.Error)
 	}
@@ -467,7 +434,7 @@ func must(t *testing.T) func(string, error) string {
 // was still there (LXC cannot remove a rootfs that is a mounted dataset).
 type partialCreateBackend struct {
 	*arilxc.Mock
-	storage    *fakeStorage
+	storage    *storagetest.Fake
 	destroyErr error
 
 	mu                  sync.Mutex
@@ -483,7 +450,7 @@ func (p *partialCreateBackend) Create(ctx context.Context, spec arilxc.CreateSpe
 
 func (p *partialCreateBackend) Destroy(ctx context.Context, name core.ContainerName) error {
 	p.mu.Lock()
-	if p.storage.has(name.String()) {
+	if p.storage.Has(name.String()) {
 		p.destroyedWhileMount = true
 	}
 	p.mu.Unlock()
@@ -516,7 +483,7 @@ func TestCreateFailureWithPartialDefinition(t *testing.T) {
 			if j.Status != jobs.StatusFailed || j.ErrorStep != "create_rootfs" || j.ErrorCode != tt.wantCode {
 				t.Fatalf("job status=%s step=%s code=%s", j.Status, j.ErrorStep, j.ErrorCode)
 			}
-			if f.storage.has("half") {
+			if f.storage.Has("half") {
 				t.Error("dataset left behind")
 			}
 			b.mu.Lock()
