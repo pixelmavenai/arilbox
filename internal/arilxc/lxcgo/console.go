@@ -19,11 +19,13 @@ import (
 )
 
 // consoleScript starts the best available login shell. It is a constant: no
-// request data is ever part of it. setsid -c makes the pty the shell's
-// controlling terminal, so Ctrl-C and job control work. If setsid forks and
-// exits early, that is fine: the session ends when the pty is closed, not
-// when the attached process exits.
+// request data is ever part of it. The shell needs the pty as its
+// controlling terminal for Ctrl-C and job control. liblxc's attach usually
+// sets that up already (opening /dev/tty then succeeds); only if not, setsid
+// -c starts a new session that takes the pty. If setsid forks and exits
+// early, that is fine: the session ends when the pty closes.
 const consoleScript = `if command -v bash >/dev/null 2>&1; then sh=bash; else sh=sh; fi
+if (: </dev/tty) 2>/dev/null; then exec "$sh" -l; fi
 if command -v setsid >/dev/null 2>&1; then exec setsid -c "$sh" -l; fi
 exec "$sh" -l`
 
