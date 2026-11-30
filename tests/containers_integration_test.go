@@ -1,0 +1,346 @@
+//go:build lxc_integration
+
+// Integration tests for the container lifecycle on a real Debian 13 host:
+// real ZFS datasets (under tank/arilbox/test), real LXC containers
+// (arilbox-test-it-*), and an isolated test bridge with dnsmasq and NAT.
+//
+// Run (as root, serially):
+//
+//	sudo -E env "PATH=$PATH" go test -tags lxc_integration -p 1 -count=1 ./...
+package tests
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vishvananda/netlink"
+
+	"github.com/pixelmavenai/arilbox/internal/arilxc"
+	"github.com/pixelmavenai/arilbox/internal/arilxc/lxcgo"
+	"github.com/pixelmavenai/arilbox/internal/containers"
+	"github.com/pixelmavenai/arilbox/internal/core"
+	"github.com/pixelmavenai/arilbox/internal/db"
+	"github.com/pixelmavenai/arilbox/internal/execx"
+	"github.com/pixelmavenai/arilbox/internal/jobs"
+	"github.com/pixelmavenai/arilbox/internal/netx"
+	"github.com/pixelmavenai/arilbox/internal/storage"
+	"github.com/pixelmavenai/arilbox/internal/testutil"
+)
+
+const testPool = "test-zfs"
+
+type env struct {
+	backend *lxcgo.Backend
+	storage *storage.Manager
+	runner  *jobs.Runner
+	svc     *containers.Service
+	net     *netx.Manager
+	run     *execx.Real
+	logDir  string
+}
+
+// setup builds the same component graph as arilboxd, on the test network
+// and test dataset. Everything is torn down in t.Cleanup.
+func setup(t *testing.T) *env {
+	t.Helper()
+	testutil.RequireRoot(t)
+	testutil.RequireLXC(t)
+	testutil.RequireZFS(t)
+	testutil.CleanLeftovers(t)
+
+	log := slog.New(slog.NewTextHandler(testWriter{t}, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	paths, err := execx.Resolve([]execx.Program{execx.Zfs, execx.Nft, execx.Dnsmasq}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := execx.NewReal(paths)
+
+	pool := core.StorageConfig{Name: testPool, Type: core.StorageZFS, Dataset: testutil.TestDataset}
+	st := storage.New(run, []core.StorageConfig{pool})
+	if err := st.EnsureRoots(ctx); err != nil {
+		t.Fatalf("EnsureRoots: %v", err)
+	}
+
+	dataDir := t.TempDir()
+	netCfg, err := netx.ParseConfig(testutil.TestBridge, testutil.TestSubnet, testutil.TestNftTable, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nm := netx.NewManager(netCfg, run, log)
+	if err := nm.Setup(ctx); err != nil {
+		t.Fatalf("network Setup: %v", err)
+	}
+	t.Cleanup(func() { teardownNetwork(t, run, netCfg) })
+
+	dhcpDone := make(chan struct{})
+	go func() {
+		defer close(dhcpDone)
+		if err := nm.RunDHCP(ctx, run); err != nil {
+			t.Errorf("dnsmasq: %v", err)
+		}
+	}()
+	t.Cleanup(func() { cancel(); <-dhcpDone })
+
+	logDir := filepath.Join(t.TempDir(), "log")
+	backend, err := lxcgo.New(lxcgo.Options{LogDir: logDir, Bridge: testutil.TestBridge, Logger: log, IPTimeout: 90 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	conn, err := db.OpenMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	runner := jobs.NewRunner(jobs.NewSQLStore(conn), jobs.Options{Logger: log})
+	runner.Start(ctx)
+	t.Cleanup(func() { cancel(); runner.Wait() })
+
+	svc := containers.New(containers.Options{
+		Backend: backend, Storage: st, Jobs: runner, Store: containers.NewStore(conn),
+		Bridge: testutil.TestBridge, DefaultStorage: testPool,
+		DefaultTpl: arilxc.Template{Distro: "debian", Release: "13"},
+		RootfsPath: backend.RootfsPath,
+		PrepareRootfs: func(n core.ContainerName) error {
+			return os.MkdirAll(backend.RootfsPath(n), 0o755)
+		},
+		Logger: log,
+	})
+	return &env{backend: backend, storage: st, runner: runner, svc: svc, net: nm, run: run, logDir: logDir}
+}
+
+func teardownNetwork(t *testing.T, run *execx.Real, cfg netx.Config) {
+	if !strings.HasPrefix(cfg.Bridge, testutil.TestPrefix) {
+		panic("refusing to delete non-test bridge " + cfg.Bridge)
+	}
+	ctx, cancel := testutil.CleanupCtx()
+	defer cancel()
+	if _, err := run.Run(ctx, cfg.NftDeleteSpec()); err != nil {
+		t.Logf("delete nft table: %v", err)
+	}
+	if link, err := netlink.LinkByName(cfg.Bridge); err == nil {
+		if err := netlink.LinkDel(link); err != nil {
+			t.Logf("delete bridge: %v", err)
+		}
+	}
+}
+
+type testWriter struct{ t *testing.T }
+
+func (w testWriter) Write(p []byte) (int, error) {
+	w.t.Log(strings.TrimRight(string(p), "\n"))
+	return len(p), nil
+}
+
+func (e *env) wait(t *testing.T, id string, d time.Duration) jobs.Job {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	err := e.runner.Follow(ctx, id, 0, func(ev jobs.Event) error {
+		if ev.Type == jobs.EventLog {
+			t.Logf("[job %s] %s", ev.Step, ev.Message)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("follow job: %v", err)
+	}
+	j, err := e.runner.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+func (e *env) mustSucceed(t *testing.T, what string, id string, err error, d time.Duration) jobs.Job {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s: %v", what, err)
+	}
+	j := e.wait(t, id, d)
+	if j.Status != jobs.StatusSucceeded {
+		t.Fatalf("%s job %s: %s (%s at %s)", what, j.Status, j.Error, j.ErrorCode, j.ErrorStep)
+	}
+	return j
+}
+
+func execOK(t *testing.T, b *lxcgo.Backend, name core.ContainerName, cmd ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	out, err := b.Exec(ctx, name, cmd)
+	if err != nil {
+		t.Fatalf("exec %v: %v", cmd, err)
+	}
+	if out.ExitCode != 0 {
+		t.Fatalf("exec %v: exit %d\nstdout: %s\nstderr: %s", cmd, out.ExitCode, out.Stdout, out.Stderr)
+	}
+	return string(out.Stdout)
+}
+
+func TestContainerLifecycle(t *testing.T) {
+	e := setup(t)
+	raw := testutil.TestName(t)
+	name, err := core.ParseContainerName(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := testutil.DestroyEverything(raw); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	})
+
+	// Create (first run downloads the image).
+	id, err := e.svc.Create(context.Background(), containers.CreateRequest{
+		Name: name, Limits: arilxc.Limits{Cores: 1, MemoryMB: 512},
+	})
+	e.mustSucceed(t, "create", id, err, 15*time.Minute)
+
+	// Config as specified, nothing inherited from /etc/lxc/default.conf.
+	cfg, err := os.ReadFile(filepath.Join(e.backend.LXCPath(), raw, "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"lxc.idmap = u 0 100000 65536", "lxc.idmap = g 0 100000 65536",
+		"lxc.apparmor.profile = generated", "lxc.apparmor.allow_nesting = 0",
+		"lxc.net.0.link = " + testutil.TestBridge, "lxc.cgroup2.memory.max = 536870912",
+		"lxc.cgroup2.cpu.max = 100000 100000",
+	} {
+		if !strings.Contains(string(cfg), want+"\n") {
+			t.Errorf("config lacks %q", want)
+		}
+	}
+	if strings.Contains(string(cfg), "lxcbr0") || strings.Contains(string(cfg), "allow_nesting = 1") {
+		t.Errorf("config inherited host defaults:\n%s", cfg)
+	}
+	if strings.Contains(string(cfg), "xx:xx") {
+		t.Error("hwaddr template was not filled in")
+	}
+	for _, line := range strings.Split(string(cfg), "\n") {
+		if strings.HasPrefix(line, "lxc.include") && !strings.Contains(line, "/usr/share/lxc/config/") {
+			t.Errorf("unexpected include: %s", line)
+		}
+	}
+	if out, err := testutil.Run(execx.Zfs, "get", "-H", "-o", "value", "mountpoint", "--",
+		testutil.TestDataset+"/containers/"+raw); err != nil || strings.TrimSpace(out) != e.backend.RootfsPath(name) {
+		t.Errorf("dataset mountpoint = %q, %v; want %s", out, err, e.backend.RootfsPath(name))
+	}
+
+	// Start: running, IPv4 from the test subnet.
+	id, err = e.svc.Start(context.Background(), name)
+	e.mustSucceed(t, "start", id, err, 3*time.Minute)
+	info, err := e.svc.Get(context.Background(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.State != arilxc.StateRunning || len(info.IPv4) == 0 || !strings.HasPrefix(info.IPv4[0], "10.89.0.") {
+		t.Fatalf("after start: state=%s ipv4=%v (want 10.89.0.x from %s)", info.State, info.IPv4, testutil.TestBridge)
+	}
+	t.Logf("container %s has IPv4 %s", raw, info.IPv4[0])
+
+	// Unprivileged.
+	if got := strings.Fields(execOK(t, e.backend, name, "cat", "/proc/self/uid_map")); strings.Join(got, " ") != "0 100000 65536" {
+		t.Errorf("uid_map = %q, want 0 100000 65536", got)
+	}
+	// Limits visible inside.
+	if got := strings.TrimSpace(execOK(t, e.backend, name, "cat", "/sys/fs/cgroup/memory.max")); got != "536870912" {
+		t.Errorf("memory.max inside = %q", got)
+	}
+	// DNS and outbound HTTP through the NAT.
+	execOK(t, e.backend, name, "getent", "hosts", "deb.debian.org")
+	execOK(t, e.backend, name, "timeout", "120", "apt-get", "update", "-q")
+
+	// Restart and stop.
+	id, err = e.svc.Restart(context.Background(), name)
+	e.mustSucceed(t, "restart", id, err, 3*time.Minute)
+	id, err = e.svc.Stop(context.Background(), name, 30*time.Second)
+	e.mustSucceed(t, "stop", id, err, 2*time.Minute)
+	if info, _ := e.svc.Get(context.Background(), name); info.State != arilxc.StateStopped {
+		t.Errorf("after stop: %s", info.State)
+	}
+
+	// Delete: nothing left.
+	id, err = e.svc.Delete(context.Background(), name, false)
+	e.mustSucceed(t, "delete", id, err, 3*time.Minute)
+	testutil.AssertNoLeftovers(t, raw)
+}
+
+// failAfterCreate creates the container for real and then fails, so the
+// create job has to compensate a real rootfs and dataset.
+type failAfterCreate struct{ *lxcgo.Backend }
+
+func (f failAfterCreate) Create(ctx context.Context, spec arilxc.CreateSpec) error {
+	if err := f.Backend.Create(ctx, spec); err != nil {
+		return err
+	}
+	return errors.New("injected failure after create")
+}
+
+func TestCreateFailureLeavesNothing(t *testing.T) {
+	e := setup(t)
+	raw := testutil.TestName(t)
+	name, _ := core.ParseContainerName(raw)
+	t.Cleanup(func() {
+		if err := testutil.DestroyEverything(raw); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	})
+
+	conn, err := db.OpenMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	svc := containers.New(containers.Options{
+		Backend: failAfterCreate{e.backend}, Storage: e.storage, Jobs: e.runner, Store: containers.NewStore(conn),
+		Bridge: testutil.TestBridge, DefaultStorage: testPool,
+		DefaultTpl: arilxc.Template{Distro: "debian", Release: "13"},
+		RootfsPath: e.backend.RootfsPath,
+		PrepareRootfs: func(n core.ContainerName) error {
+			return os.MkdirAll(e.backend.RootfsPath(n), 0o755)
+		},
+	})
+	id, err := svc.Create(context.Background(), containers.CreateRequest{Name: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := e.wait(t, id, 15*time.Minute)
+	if j.Status != jobs.StatusFailed || j.ErrorStep != "create_rootfs" || j.ErrorCode == jobs.CodeRollbackIncomplete {
+		t.Fatalf("job = %s code=%s step=%s: %s", j.Status, j.ErrorCode, j.ErrorStep, j.Error)
+	}
+	testutil.AssertNoLeftovers(t, raw)
+}
+
+func TestNetworkSetupIdempotent(t *testing.T) {
+	e := setup(t)
+	ctx := testutil.Ctx(t, time.Minute)
+	if err := e.net.Setup(ctx); err != nil {
+		t.Fatalf("second Setup: %v", err)
+	}
+	link, err := netlink.LinkByName(testutil.TestBridge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addrs, _ := netlink.AddrList(link, netlink.FAMILY_V4)
+	if len(addrs) != 1 || addrs[0].IPNet.String() != testutil.TestSubnet {
+		t.Errorf("bridge addresses = %v, want exactly %s", addrs, testutil.TestSubnet)
+	}
+	out, err := testutil.Run(execx.Nft, "list", "table", "ip", testutil.TestNftTable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out, "masquerade"); n != 1 {
+		t.Errorf("%d masquerade rules after two setups, want 1:\n%s", n, out)
+	}
+}
