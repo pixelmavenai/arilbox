@@ -4,7 +4,7 @@
 export type Route =
   | { name: 'dashboard' }
   | { name: 'containers' }
-  | { name: 'container'; container: string; tab: 'overview' | 'console' | 'log' }
+  | { name: 'container'; container: string; tab: 'overview' | 'snapshots' | 'console' | 'log' }
   | { name: 'settings' }
   | { name: 'setup'; token: string }
   | { name: 'login' };
@@ -28,7 +28,7 @@ export function parseHash(hash: string): Route {
       if (parts[1] === undefined) {
         return { name: 'containers' };
       }
-      const tab = parts[2] === 'console' || parts[2] === 'log' ? parts[2] : 'overview';
+      const tab = parts[2] === 'console' || parts[2] === 'log' || parts[2] === 'snapshots' ? parts[2] : 'overview';
       return { name: 'container', container: parts[1], tab };
     }
     case 'settings':

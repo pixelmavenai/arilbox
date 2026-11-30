@@ -2,11 +2,13 @@
   import { activity } from '../lib/activity.svelte';
   import { api, errorText, type Container } from '../lib/api';
   import { t } from '../lib/i18n';
+  import DeleteDialog from './DeleteDialog.svelte';
 
   let { container, ondeleted }: { container: Container; ondeleted?: () => void } = $props();
 
   let error = $state('');
   let busy = $state(false);
+  let deleting = $state(false);
 
   const running = $derived(container.state === 'running');
   const stopped = $derived(container.state === 'stopped' || container.state === 'error');
@@ -26,13 +28,6 @@
     }
   }
 
-  async function remove() {
-    const msg = running
-      ? t('action.confirmForceDelete', { name: container.name })
-      : t('action.confirmDelete', { name: container.name });
-    if (!window.confirm(msg)) return;
-    if (await run(() => api.deleteContainer(container.name, running))) ondeleted?.();
-  }
 </script>
 
 <div class="actions">
@@ -49,6 +44,9 @@
       {t('action.restart')}
     </button>
   {/if}
-  <button type="button" class="danger" disabled={busy} onclick={remove}>{t('action.delete')}</button>
+  <button type="button" class="danger" disabled={busy} onclick={() => (deleting = true)}>{t('action.delete')}</button>
 </div>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if deleting}
+  <DeleteDialog {container} {ondeleted} onclose={() => (deleting = false)} />
+{/if}

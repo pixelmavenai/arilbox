@@ -2,7 +2,17 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import en from '../i18n/en.json';
-import { ApiError, CSRF_HEADER, consoleURL, request, setUnauthorizedHandler, validContainerName } from './api';
+import {
+  ApiError,
+  CSRF_HEADER,
+  consoleURL,
+  request,
+  setUnauthorizedHandler,
+  validContainerName,
+  validMountPath,
+  validSnapshotName,
+  validVolumeName,
+} from './api';
 import { bytes, duration } from './format';
 import { has, t } from './i18n';
 import { href, parseHash, type Route } from './router';
@@ -43,7 +53,10 @@ describe('i18n', () => {
     for (const s of ['queued', 'running', 'succeeded', 'failed', 'cancelled']) {
       expect(has(`jobs.status.${s}`), s).toBe(true);
     }
-    for (const s of ['overview', 'console', 'log']) expect(has(`detail.${s}`), s).toBe(true);
+    for (const s of ['overview', 'snapshots', 'console', 'log']) expect(has(`detail.${s}`), s).toBe(true);
+    for (const k of ['update', 'snapshot', 'restore', 'snapshot_delete']) {
+      expect(has(`jobs.kind.container.${k}`), k).toBe(true);
+    }
     for (const s of ['connecting', 'connected', 'closed']) expect(has(`console.${s}`), s).toBe(true);
     for (const s of ['zfs', 'nvidia', 'kvm', 'cgroup_v2']) expect(has(`dashboard.cap.${s}`), s).toBe(true);
   });
@@ -54,7 +67,7 @@ describe('i18n', () => {
       'not_implemented', 'weak_password', 'wrong_password', 'unauthorized', 'invalid_credentials',
       'csrf_failed', 'invalid_setup_token', 'container_not_found', 'container_exists',
       'container_wrong_state', 'target_busy', 'setup_not_needed', 'rate_limited', 'shutting_down',
-      'internal_error',
+      'internal_error', 'snapshot_not_found', 'snapshot_exists', 'snapshot_not_latest',
     ];
     expect(codes.filter((c) => !has(`error.${c}`))).toEqual([]);
   });
@@ -128,6 +141,17 @@ describe('helpers', () => {
     for (const ok of ['a', 'web', 'web-1', 'a'.repeat(63)]) expect(validContainerName(ok), ok).toBe(true);
     for (const bad of ['', 'Web', '1web', 'web-', 'we_b', 'a'.repeat(64), 'host', 'default', 'arilbox']) {
       expect(validContainerName(bad), bad).toBe(false);
+    }
+  });
+
+  it('validates snapshot, volume and mount names like the server', () => {
+    for (const ok of ['before-upgrade', '2026.11.30', 'a_b']) expect(validSnapshotName(ok), ok).toBe(true);
+    for (const bad of ['', 'Bad', '.x', 'a b', 'a@b']) expect(validSnapshotName(bad), bad).toBe(false);
+    for (const ok of ['data', 'db-1']) expect(validVolumeName(ok), ok).toBe(true);
+    for (const bad of ['', 'Data', '1a', 'a-', 'a_b']) expect(validVolumeName(bad), bad).toBe(false);
+    for (const ok of ['/srv/data', '/var/lib/postgresql', '/devices']) expect(validMountPath(ok), ok).toBe(true);
+    for (const bad of ['', '/', 'srv', '/srv/', '/a b', '/srv/../etc', '/proc', '/dev/shm', '/run/x']) {
+      expect(validMountPath(bad), bad).toBe(false);
     }
   });
 

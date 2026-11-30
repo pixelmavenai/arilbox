@@ -60,6 +60,42 @@ export interface Container {
   nesting: boolean;
   autostart: boolean;
   description: string;
+  volumes: Volume[];
+  /** Only in GET /containers/{name}. */
+  disk_used_bytes?: number;
+}
+
+export interface Volume {
+  name: string;
+  size_gb: number;
+  mount: string;
+  used_bytes: number;
+}
+
+export interface VolumeRequest {
+  name: string;
+  size_gb: number;
+  mount: string;
+}
+
+export interface Snapshot {
+  name: string;
+  created_at: string;
+  used_bytes: number;
+  volumes: string[];
+}
+
+export interface PoolUsage {
+  name: string;
+  type: string;
+  used_bytes: number;
+  available_bytes: number;
+}
+
+export interface UpdateRequest {
+  limits?: Limits;
+  autostart?: boolean;
+  description?: string;
 }
 
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
@@ -91,6 +127,7 @@ export interface CreateRequest {
   limits?: Partial<Limits>;
   autostart?: boolean;
   description?: string;
+  volumes?: VolumeRequest[];
 }
 
 /** An API error with its stable code (SPEC §7). */
@@ -192,8 +229,19 @@ export const api = {
   startContainer: (name: string) => request<{ job_id: string }>('POST', `/containers/${enc(name)}/start`),
   stopContainer: (name: string) => request<{ job_id: string }>('POST', `/containers/${enc(name)}/stop`),
   restartContainer: (name: string) => request<{ job_id: string }>('POST', `/containers/${enc(name)}/restart`),
-  deleteContainer: (name: string, force: boolean) =>
-    request<{ job_id: string }>('DELETE', `/containers/${enc(name)}?force=${force}`),
+  deleteContainer: (name: string, force: boolean, keepVolumes: boolean) =>
+    request<{ job_id: string }>('DELETE', `/containers/${enc(name)}?force=${force}&keep_volumes=${keepVolumes}`),
+  updateContainer: (name: string, req: UpdateRequest) => request<{ job_id: string }>('PATCH', `/containers/${enc(name)}`, req),
+  snapshots: (name: string) => request<{ snapshots: Snapshot[] }>('GET', `/containers/${enc(name)}/snapshots`),
+  createSnapshot: (name: string, snap: string, includeVolumes: boolean) =>
+    request<{ job_id: string }>('POST', `/containers/${enc(name)}/snapshots`, { name: snap, include_volumes: includeVolumes }),
+  restoreSnapshot: (name: string, snap: string, discardNewer: boolean) =>
+    request<{ job_id: string }>('POST', `/containers/${enc(name)}/snapshots/${enc(snap)}/restore`, {
+      discard_newer: discardNewer,
+    }),
+  deleteSnapshot: (name: string, snap: string) =>
+    request<{ job_id: string }>('DELETE', `/containers/${enc(name)}/snapshots/${enc(snap)}`),
+  storage: () => request<{ pools: PoolUsage[] }>('GET', '/storage'),
   containerLog: (name: string) => request<{ lines: string[] }>('GET', `/containers/${enc(name)}/log?lines=200`),
 
   jobs: (limit = 20) => request<{ jobs: Job[] }>('GET', `/jobs?limit=${limit}`),
@@ -204,6 +252,23 @@ export const api = {
 export function consoleURL(name: string, cols: number, rows: number, loc: Location = location): string {
   const proto = loc.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${loc.host}/api/v1/containers/${enc(name)}/console?cols=${cols}&rows=${rows}`;
+}
+
+/** Snapshot name rule (SPEC §5.2). */
+export function validSnapshotName(name: string): boolean {
+  return /^[a-z0-9][a-z0-9._-]{0,62}$/.test(name);
+}
+
+/** Volume name rule (SPEC §6.3). */
+export function validVolumeName(name: string): boolean {
+  return /^[a-z][a-z0-9-]{0,31}$/.test(name) && !name.endsWith('-');
+}
+
+/** Volume mount path rule (SPEC §6.3). */
+export function validMountPath(path: string): boolean {
+  if (path.length > 255 || !/^(\/[A-Za-z0-9._-]+)+$/.test(path)) return false;
+  if (path.split('/').some((p) => p === '.' || p === '..')) return false;
+  return !['/proc', '/sys', '/dev', '/run'].some((r) => path === r || path.startsWith(r + '/'));
 }
 
 /** Container name rule (SPEC §5.2), checked before sending. */

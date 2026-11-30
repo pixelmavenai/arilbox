@@ -1,6 +1,8 @@
 <script lang="ts">
   import Console from '../components/Console.svelte';
   import ContainerActions from '../components/ContainerActions.svelte';
+  import LimitsForm from '../components/LimitsForm.svelte';
+  import Snapshots from '../components/Snapshots.svelte';
   import StateBadge from '../components/StateBadge.svelte';
   import { activity } from '../lib/activity.svelte';
   import { api, errorText, type Container } from '../lib/api';
@@ -8,7 +10,7 @@
   import { t } from '../lib/i18n';
   import { href } from '../lib/router';
 
-  let { name, tab }: { name: string; tab: 'overview' | 'console' | 'log' } = $props();
+  let { name, tab }: { name: string; tab: 'overview' | 'snapshots' | 'console' | 'log' } = $props();
 
   let c = $state<Container | null>(null);
   let error = $state('');
@@ -45,7 +47,7 @@
     if (tab === 'log') void loadLog();
   });
 
-  const tabs = ['overview', 'console', 'log'] as const;
+  const tabs = ['overview', 'snapshots', 'console', 'log'] as const;
 
   function limitsText(x: Container): string {
     const cores = x.limits.cores > 0 ? String(x.limits.cores) : t('detail.unlimited');
@@ -84,12 +86,47 @@
         <dt>{t('detail.cpuTime')}</dt><dd>{c.state === 'running' ? duration(c.cpu_usage_ns / 1e9) : '—'}</dd>
         <dt>{t('detail.pid')}</dt><dd class="mono">{c.pid > 0 ? c.pid : '—'}</dd>
         <dt>{t('detail.storage')}</dt><dd>{c.storage}</dd>
+        <dt>{t('detail.diskUsed')}</dt>
+        <dd>
+          {c.disk_used_bytes === undefined
+            ? '—'
+            : t('detail.diskValue', {
+                used: bytes(c.disk_used_bytes),
+                quota: c.limits.disk_gb > 0 ? bytes(c.limits.disk_gb * 1024 ** 3) : t('detail.unlimited'),
+              })}
+        </dd>
         <dt>{t('detail.bridge')}</dt><dd class="mono">{c.bridge}</dd>
         <dt>{t('detail.autostart')}</dt><dd>{c.autostart ? t('detail.yes') : t('detail.no')}</dd>
         <dt>{t('detail.created')}</dt><dd>{dateTime(c.created_at)}</dd>
         {#if c.description}<dt>{t('detail.description')}</dt><dd>{c.description}</dd>{/if}
       </dl>
     </section>
+    <section class="card">
+      <h2>{t('detail.volumes')}</h2>
+      {#if c.volumes.length === 0}
+        <p class="muted">{t('detail.noVolumes')}</p>
+      {:else}
+        <dl class="facts">
+          {#each c.volumes as v (v.name)}
+            <dt class="mono">{v.name}</dt>
+            <dd>
+              {t('detail.volumeValue', {
+                mount: v.mount,
+                used: bytes(v.used_bytes),
+                size: v.size_gb > 0 ? bytes(v.size_gb * 1024 ** 3) : t('detail.unlimited'),
+              })}
+            </dd>
+          {/each}
+        </dl>
+      {/if}
+    </section>
+    {#key c.name}
+      <LimitsForm container={c} />
+    {/key}
+  {:else if tab === 'snapshots'}
+    {#key c.name}
+      <Snapshots container={c} />
+    {/key}
   {:else if tab === 'console'}
     {#if c.state === 'running'}
       {#key name}
@@ -124,6 +161,10 @@
   }
   .spacer {
     flex: 1;
+  }
+  section.card,
+  :global(form.card) {
+    margin-block-end: 1rem;
   }
   .tabs {
     display: flex;

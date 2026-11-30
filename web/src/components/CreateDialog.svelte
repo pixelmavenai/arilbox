@@ -1,6 +1,6 @@
 <script lang="ts">
   import { activity } from '../lib/activity.svelte';
-  import { api, errorText, validContainerName } from '../lib/api';
+  import { api, errorText, validContainerName, validMountPath, validVolumeName } from '../lib/api';
   import { t } from '../lib/i18n';
 
   let { onclose }: { onclose: () => void } = $props();
@@ -13,6 +13,8 @@
   let template = $state('debian/13');
   let cores = $state(1);
   let memory = $state(1024);
+  let disk = $state(0);
+  let volumes = $state<{ name: string; size: number; mount: string }[]>([]);
   let autostart = $state(false);
   let description = $state('');
   let error = $state('');
@@ -20,6 +22,8 @@
   let touched = $state(false);
 
   const nameOK = $derived(validContainerName(name));
+  // Index (1-based) of the first invalid volume, or 0.
+  const badVolume = $derived(volumes.findIndex((v) => !validVolumeName(v.name) || !validMountPath(v.mount)) + 1);
 
   $effect(() => {
     dialog.showModal();
@@ -28,7 +32,7 @@
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     touched = true;
-    if (!nameOK) return;
+    if (!nameOK || badVolume) return;
     const [distro = '', release = ''] = template.split('/');
     busy = true;
     error = '';
@@ -36,7 +40,8 @@
       const { job_id } = await api.createContainer({
         name,
         template: { distro, release },
-        limits: { cores: Number(cores) || 0, memory_mb: Number(memory) || 0 },
+        limits: { cores: Number(cores) || 0, memory_mb: Number(memory) || 0, disk_gb: Number(disk) || 0 },
+        volumes: volumes.map((v) => ({ name: v.name, size_gb: Number(v.size) || 0, mount: v.mount })),
         autostart,
         description,
       });
@@ -93,6 +98,27 @@
       </div>
     </div>
 
+    <div class="field">
+      <label for="c-disk">{t('create.disk')}</label>
+      <input id="c-disk" type="number" min="0" bind:value={disk} aria-describedby="c-disk-help" />
+      <div class="help" id="c-disk-help">{t('create.diskHelp')}</div>
+    </div>
+
+    <fieldset class="field">
+      <legend>{t('create.volumes')}</legend>
+      <div class="help">{t('create.volumesHelp')}</div>
+      {#each volumes as v, i (i)}
+        <div class="vol">
+          <input aria-label={t('create.volumeName')} placeholder={t('create.volumeName')} bind:value={v.name} spellcheck="false" />
+          <input aria-label={t('create.volumeSize')} title={t('create.volumeSize')} type="number" min="0" bind:value={v.size} />
+          <input aria-label={t('create.volumeMount')} placeholder={t('create.volumeMount')} class="mono" bind:value={v.mount} spellcheck="false" />
+          <button type="button" aria-label={t('create.removeVolume', { n: i + 1 })} onclick={() => volumes.splice(i, 1)}>×</button>
+        </div>
+      {/each}
+      {#if touched && badVolume}<p class="error">{t('create.invalidVolume', { n: badVolume })}</p>{/if}
+      <button type="button" onclick={() => volumes.push({ name: '', size: 0, mount: '' })}>{t('create.addVolume')}</button>
+    </fieldset>
+
     <div class="field check">
       <input id="c-auto" type="checkbox" bind:checked={autostart} />
       <label for="c-auto">{t('create.autostart')}</label>
@@ -128,6 +154,21 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 1rem;
+  }
+  fieldset {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.75rem;
+  }
+  legend {
+    font-weight: 600;
+    padding-inline: 0.25rem;
+  }
+  .vol {
+    display: grid;
+    grid-template-columns: 2fr 1fr 3fr auto;
+    gap: 0.4rem;
+    margin-block: 0.5rem;
   }
   .check {
     display: flex;

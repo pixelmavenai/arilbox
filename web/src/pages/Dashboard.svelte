@@ -1,7 +1,16 @@
 <script lang="ts">
   import StateBadge from '../components/StateBadge.svelte';
   import { activity } from '../lib/activity.svelte';
-  import { api, errorText, type Capabilities, type Container, type HostInfo, type HostStats, type Job } from '../lib/api';
+  import {
+    api,
+    errorText,
+    type Capabilities,
+    type Container,
+    type HostInfo,
+    type HostStats,
+    type Job,
+    type PoolUsage,
+  } from '../lib/api';
   import { bytes, dateTime, duration } from '../lib/format';
   import { has, t } from '../lib/i18n';
 
@@ -10,6 +19,7 @@
   let caps = $state<Capabilities | null>(null);
   let containers = $state<Container[]>([]);
   let jobs = $state<Job[]>([]);
+  let pools = $state<PoolUsage[]>([]);
   let error = $state('');
 
   const running = $derived(containers.filter((c) => c.state === 'running'));
@@ -17,13 +27,15 @@
 
   async function load() {
     try {
-      const [h, s, c, list, j] = await Promise.all([
+      const [h, s, c, list, j, st] = await Promise.all([
         api.host(),
         api.stats(),
         api.capabilities(),
         api.containers(),
         api.jobs(10),
+        api.storage(),
       ]);
+      pools = st.pools;
       host = h;
       stats = s;
       caps = c;
@@ -97,6 +109,26 @@
         {#each capKeys as key (key)}
           <dt>{t(`dashboard.cap.${key}`)}</dt>
           <dd class={caps[key] ? 'notice' : 'muted'}>{caps[key] ? t('dashboard.cap.yes') : t('dashboard.cap.no')}</dd>
+        {/each}
+      </dl>
+    </section>
+  {/if}
+
+  {#if pools.length > 0}
+    <section class="card">
+      <h2>{t('dashboard.storage')}</h2>
+      <dl class="facts">
+        {#each pools as p (p.name)}
+          <dt>{p.name}</dt>
+          <dd>
+            {t('dashboard.storageValue', { used: bytes(p.used_bytes), free: bytes(p.available_bytes) })}
+            <meter
+              min="0"
+              max={p.used_bytes + p.available_bytes}
+              value={p.used_bytes}
+              aria-label={p.name}
+            ></meter>
+          </dd>
         {/each}
       </dl>
     </section>
