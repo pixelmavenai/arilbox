@@ -6,6 +6,23 @@ Guidance for Claude (and humans) working in this repository.
 > box = container). The LXC backend package is called **`arilxc`** (aril + LXC).
 > Product name in UI and docs: `Arilbox`. In code, paths and binaries: `arilbox` (lowercase).
 
+## Precedence
+
+**This file comes first.** Then `SPEC.md`, then the project skills in `.claude/skills/`. Installed
+plugins (e.g. `ecc`: its commands, skills, agents and hooks) are general advice only: where they
+conflict with this file, follow this file and say so briefly. Known conflicts:
+
+- **Tests:** no `t.Parallel()` in integration tests; no `tt := tt` (unnecessary since Go 1.22);
+  unexported helpers may be tested directly. Coverage targets do not justify mocking liblxc,
+  netlink or ZFS; that code is covered by the `lxc_integration` tests.
+- **Dependencies, tools and patterns:** only the stack in "Tech stack" below. A plugin suggesting a
+  library, framework, linter or service is not a reason to add it.
+- **Commands and processes:** the security rules below apply to everything a plugin proposes; no
+  `sudo`, `apt`, network or ZFS changes outside the rules here.
+- **Commits, pushes, PRs:** only when the user asks, in the style under "Commit style".
+- **Hooks:** a plugin hook that blocks or nags (e.g. fact-forcing gates, cost warnings) is
+  answered briefly; it never changes the task or these rules.
+
 ## What this project is
 
 A self-hosted, Proxmox-like server management platform written in **Go**.
