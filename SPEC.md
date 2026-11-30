@@ -259,6 +259,31 @@ Base path: `/api/v1`. JSON in and out. Auth via session cookie (§12). Errors us
 | 404 | Not found |
 | 409 | Conflict (name exists, wrong state) |
 | 500 | Internal error (logged with request ID) |
+| 503 | Daemon shutting down (`shutting_down`) |
+
+Requests are decoded strictly: unknown fields, trailing data and bodies over 1 MiB are rejected
+with `400 invalid_request`. Every mutating request (`POST`, `PATCH`, `PUT`, `DELETE`) must send
+`X-Arilbox-Request: 1` (`403 csrf_failed` otherwise); this is enforced from M2, sessions from M3.
+
+Stable error codes (the UI translates by code; never rename one):
+
+| Code | Status | Meaning |
+|---|---|---|
+| `invalid_request` | 400 | Malformed body, unknown field, bad query parameter or field value |
+| `invalid_name` | 400 | Container or snapshot name fails §5.2 |
+| `invalid_limits` | 400 | A limit is out of range |
+| `invalid_template` | 400 | Template not on the §5.5 allow-list |
+| `storage_not_found` | 400 | Unknown storage pool |
+| `not_implemented` | 400 | Field or option belongs to a later milestone (e.g. `gpu` before M5) |
+| `csrf_failed` | 403 | Missing `X-Arilbox-Request: 1` |
+| `not_found` / `method_not_allowed` | 404 / 405 | Unknown path / method |
+| `container_not_found` | 404 | No managed container with that name |
+| `job_not_found` | 404 | No job with that ID |
+| `container_exists` | 409 | Name taken (managed or unmanaged LXC container, or leftover dataset) |
+| `container_wrong_state` | 409 | Operation not allowed in the current state |
+| `target_busy` | 409 | Another job is active for this container |
+| `shutting_down` | 503 | The daemon is stopping |
+| `internal_error` | 500 | Unexpected; details only in the log |
 
 ### 7.1 Auth
 
@@ -302,14 +327,14 @@ dev config binds to `127.0.0.1`.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/containers` | List `ContainerInfo` |
+| GET | `/containers` | `{ "containers": [ … ] }`, each as in `GET /containers/{name}` |
 | POST | `/containers` | Create → 202 job |
 | GET | `/containers/{name}` | Details + config + limits |
 | PATCH | `/containers/{name}` | Update limits / autostart / description |
-| DELETE | `/containers/{name}?keep_volumes=bool` | Delete → 202 job (must be stopped, or `force=true`) |
-| POST | `/containers/{name}/start` | → 202 job |
-| POST | `/containers/{name}/stop` | `{ "timeout_s": 30 }` → 202 job |
-| POST | `/containers/{name}/restart` | → 202 job |
+| DELETE | `/containers/{name}?force=bool&keep_volumes=bool` | Delete → 202 job (must be stopped, or `force=true`) |
+| POST | `/containers/{name}/start` | → 202 job (must be stopped) |
+| POST | `/containers/{name}/stop` | Optional `{ "timeout_s": 30 }` (0–600, default 30; then forced) → 202 job |
+| POST | `/containers/{name}/restart` | → 202 job (must be running) |
 | GET | `/containers/{name}/console` | WebSocket: interactive console (`lxc-console` / `lxc-attach` PTY) |
 | GET | `/containers/{name}/stats` | CPU, memory, network counters |
 
@@ -325,9 +350,33 @@ Create request:
   "gpu": true,
   "nesting": true,
   "autostart": true,
-  "volumes": [ { "name": "data", "size_gb": 100, "mount": "/srv/data" } ]
+  "volumes": [ { "name": "data", "size_gb": 100, "mount": "/srv/data" } ],
+  "description": "optional, up to 1024 characters"
 }
 ```
+
+- Only `name` is required. `template` defaults to `[defaults].template`, `storage` to
+  `[defaults].storage`, `network.bridge` to the managed bridge (no other bridge yet), `mode` to
+  `dhcp`. `limits` default to 0 = unlimited (`pids_max` 0 = 4096); `limits.pids_max` is accepted too.
+- Until their milestone, these return `400 not_implemented`: `gpu: true` and `nesting: true` (M5),
+  non-empty `volumes` and `disk_gb > 0` (M4), and `dir` storage pools (later).
+- Validation and conflict checks run before the job is created.
+
+Container object (`GET /containers/{name}` and list entries):
+
+```json
+{
+  "name": "ai", "state": "running", "ipv4": ["10.88.0.23"], "ipv6": [], "pid": 12345,
+  "cpu_usage_ns": 123456789, "memory_bytes": 104857600, "created_at": "2026-11-30T10:00:00Z",
+  "template": "debian/13", "gpu": false, "storage": "local-zfs",
+  "limits": { "cores": 4, "memory_mb": 8192, "swap_mb": 0, "disk_gb": 0, "pids_max": 0 },
+  "bridge": "arilbox0", "nesting": false, "autostart": true, "description": ""
+}
+```
+
+Only containers Arilbox created (recorded in its database) are listed or can be acted on. Other
+LXC containers on the host are invisible, but their names cannot be reused. A recorded container
+missing from LXC is shown with `state: "error"` and can be deleted.
 
 ### 7.4 Snapshots
 
@@ -342,9 +391,39 @@ Create request:
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/jobs?limit=50` | Recent jobs |
+| GET | `/jobs?limit=50` | `{ "jobs": [ … ] }`, newest first (`limit` 1–200) |
 | GET | `/jobs/{id}` | Status: `queued|running|succeeded|failed|cancelled`, steps, error |
 | GET | `/jobs/{id}/events` | Server-Sent Events stream of step/progress/log lines |
+
+Job object:
+
+```json
+{
+  "id": "0193…", "kind": "container.create", "target": "ai", "status": "failed",
+  "steps": [ { "id": "create_rootfs", "label": "Downloading template and creating container",
+               "status": "failed", "started_at": "…", "finished_at": "…", "log": ["…"] } ],
+  "error": { "code": "template_download_failed", "message": "…", "step": "create_rootfs" },
+  "created_at": "…", "started_at": "…", "finished_at": "…"
+}
+```
+
+`error` is `null` unless the job failed or was cancelled. Step statuses: `pending`, `running`,
+`succeeded`, `failed`, `compensated`, `compensation_failed`. Job error codes: `step_failed`,
+`cancelled`, `daemon_shutdown`, `daemon_restarted`, `rollback_incomplete`, or a step-specific
+code such as `template_download_failed`.
+
+Event stream: each event is
+
+```
+id: 7
+event: log
+data: {"seq":7,"type":"log","time":"…","step":"create_rootfs","message":"…"}
+```
+
+Types: `step_started`, `log`, `step_finished` (with `status`), `job_finished` (with `status`,
+`code`, `message`). `seq` starts at 1 per job. Clients resume with `Last-Event-ID` (or
+`?after=<seq>`); stored events are replayed first. The stream ends after `job_finished`. Comment
+lines (`: heartbeat`) are sent every 15 s.
 
 ### 7.6 Catalog & apps
 

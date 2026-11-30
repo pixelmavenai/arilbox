@@ -104,6 +104,21 @@ func (s *Server) withRecover(next http.Handler) http.Handler {
 	})
 }
 
+// CSRFHeader must be sent with value "1" on every mutating request (SPEC §12).
+const CSRFHeader = "X-Arilbox-Request"
+
+// mutating wraps handlers for POST/PATCH/PUT/DELETE endpoints: it requires
+// the CSRF header. Sessions (M3) will be checked here as well.
+func (s *Server) mutating(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(CSRFHeader) != "1" {
+			s.writeError(w, r, errCSRF)
+			return
+		}
+		h(w, r)
+	}
+}
+
 // withSecurityHeaders sets headers that apply to every API response.
 func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

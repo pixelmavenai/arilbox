@@ -114,3 +114,32 @@ func TestReadRealHost(t *testing.T) {
 		t.Errorf("implausible host info: %+v", info)
 	}
 }
+
+func TestCapabilities(t *testing.T) {
+	tests := []struct {
+		name  string
+		files []string
+		want  Capabilities
+	}{
+		{"none", nil, Capabilities{}},
+		{"all", []string{"dev/zfs", "usr/sbin/zfs", "dev/nvidia0", "usr/bin/nvidia-smi", "dev/kvm", "sys/fs/cgroup/cgroup.controllers"},
+			Capabilities{ZFS: true, NVIDIA: true, KVM: true, CgroupV2: true}},
+		{"zfs tool without module", []string{"usr/sbin/zfs"}, Capabilities{}},
+		{"nvidia device without tool", []string{"dev/nvidia0"}, Capabilities{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fsys := fstest.MapFS{}
+			for _, f := range tt.files {
+				fsys[f] = &fstest.MapFile{}
+			}
+			got, err := NewReaderFS(fsys, 1).Capabilities(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}

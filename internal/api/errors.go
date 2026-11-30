@@ -4,6 +4,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+
+	"github.com/pixelmavenai/arilbox/internal/arilxc"
+	"github.com/pixelmavenai/arilbox/internal/containers"
+	"github.com/pixelmavenai/arilbox/internal/core"
+	"github.com/pixelmavenai/arilbox/internal/jobs"
+	"github.com/pixelmavenai/arilbox/internal/storage"
 )
 
 // apiError is an error with a stable code and HTTP status (SPEC §7).
@@ -19,7 +25,32 @@ var (
 	errNotFound         = &apiError{http.StatusNotFound, "not_found", "Resource not found"}
 	errMethodNotAllowed = &apiError{http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed"}
 	errInternal         = &apiError{http.StatusInternalServerError, "internal_error", "Internal server error"}
+	errCSRF             = &apiError{http.StatusForbidden, "csrf_failed", "Missing header X-Arilbox-Request: 1"}
 )
+
+// errorMapping maps sentinel errors to status and stable code. The first
+// match wins. For these errors the message is the error text, which is built
+// only from our own wording and validated values (never stderr or paths).
+var errorMapping = []struct {
+	err    error
+	status int
+	code   string
+}{
+	{errBadRequest, http.StatusBadRequest, "invalid_request"},
+	{core.ErrInvalidName, http.StatusBadRequest, "invalid_name"},
+	{containers.ErrInvalidRequest, http.StatusBadRequest, "invalid_request"},
+	{arilxc.ErrInvalidLimits, http.StatusBadRequest, "invalid_limits"},
+	{arilxc.ErrInvalidTemplate, http.StatusBadRequest, "invalid_template"},
+	{arilxc.ErrNotImplemented, http.StatusBadRequest, "not_implemented"},
+	{storage.ErrNotImplemented, http.StatusBadRequest, "not_implemented"},
+	{storage.ErrPoolNotFound, http.StatusBadRequest, "storage_not_found"},
+	{arilxc.ErrNotFound, http.StatusNotFound, "container_not_found"},
+	{jobs.ErrNotFound, http.StatusNotFound, "job_not_found"},
+	{arilxc.ErrExists, http.StatusConflict, "container_exists"},
+	{arilxc.ErrWrongState, http.StatusConflict, "container_wrong_state"},
+	{jobs.ErrTargetBusy, http.StatusConflict, "target_busy"},
+	{jobs.ErrShuttingDown, http.StatusServiceUnavailable, "shutting_down"},
+}
 
 type errorBody struct {
 	Error errorDetail `json:"error"`
@@ -30,16 +61,28 @@ type errorDetail struct {
 	Message string `json:"message"`
 }
 
+// classify returns the API error for err; ok is false for unexpected errors.
+func classify(err error) (ae *apiError, ok bool) {
+	if errors.As(err, &ae) {
+		return ae, true
+	}
+	for _, m := range errorMapping {
+		if errors.Is(err, m.err) {
+			return &apiError{Status: m.status, Code: m.code, Message: err.Error()}, true
+		}
+	}
+	return errInternal, false
+}
+
 // writeError maps err to a status and stable code and writes the standard
 // error body. Unknown errors become 500 internal_error; their details go only
 // to the log, tagged with the request ID.
 func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
-	var ae *apiError
-	if !errors.As(err, &ae) {
+	ae, ok := classify(err)
+	if !ok {
 		s.log.ErrorContext(r.Context(), "request failed",
 			slog.String("request_id", requestIDFrom(r.Context())),
 			slog.String("error", err.Error()))
-		ae = errInternal
 	}
 	s.writeJSON(w, ae.Status, errorBody{Error: errorDetail{Code: ae.Code, Message: ae.Message}})
 }

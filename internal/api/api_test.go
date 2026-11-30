@@ -23,6 +23,10 @@ type fakeHost struct {
 
 func (f fakeHost) Read(ctx context.Context) (hostinfo.Info, error) { return f.info, f.err }
 
+func (f fakeHost) Capabilities(ctx context.Context) (hostinfo.Capabilities, error) {
+	return hostinfo.Capabilities{ZFS: true, CgroupV2: true}, f.err
+}
+
 var testHostInfo = hostinfo.Info{
 	Hostname:         "devbox",
 	OS:               "Debian GNU/Linux 13 (trixie)",

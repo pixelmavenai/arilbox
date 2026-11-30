@@ -41,3 +41,20 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		PlatformVersion:  s.version,
 	})
 }
+
+type capabilitiesResponse struct {
+	ZFS      bool `json:"zfs"`
+	NVIDIA   bool `json:"nvidia"`
+	KVM      bool `json:"kvm"`
+	CgroupV2 bool `json:"cgroup_v2"`
+}
+
+// handleCapabilities serves GET /api/v1/host/capabilities (SPEC §7.2).
+func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
+	c, err := s.host.Capabilities(r.Context())
+	if err != nil {
+		s.writeError(w, r, fmt.Errorf("read capabilities: %w", err))
+		return
+	}
+	s.writeJSON(w, http.StatusOK, capabilitiesResponse{ZFS: c.ZFS, NVIDIA: c.NVIDIA, KVM: c.KVM, CgroupV2: c.CgroupV2})
+}
