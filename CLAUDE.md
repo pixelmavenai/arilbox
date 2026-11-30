@@ -92,6 +92,7 @@ go test -race ./...
 # Integration tests (Debian 13 host with LXC installed, run as root, serially). GOCACHE keeps
 # root-owned files out of your own Go build cache.
 sudo -E env "PATH=$PATH" GOCACHE=/root/.cache/go-build go test -tags lxc_integration -p 1 -count=1 ./...
+scripts/integration-test.sh               # the same for ./tests/, as one short command (asks for sudo)
 
 # Frontend (Node 20.19+; Debian 13's nodejs/npm work)
 cd web && npm ci                          # install exactly the locked dependencies
