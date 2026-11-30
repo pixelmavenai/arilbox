@@ -3,6 +3,7 @@ package containers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -458,5 +459,75 @@ func must(t *testing.T) func(string, error) string {
 			t.Fatal(err)
 		}
 		return id
+	}
+}
+
+// partialCreateBackend mimics liblxc on a failed create: the definition
+// exists, but Create returns an error. Destroy records whether the dataset
+// was still there (LXC cannot remove a rootfs that is a mounted dataset).
+type partialCreateBackend struct {
+	*arilxc.Mock
+	storage    *fakeStorage
+	destroyErr error
+
+	mu                  sync.Mutex
+	destroyedWhileMount bool
+}
+
+func (p *partialCreateBackend) Create(ctx context.Context, spec arilxc.CreateSpec) error {
+	if err := p.Mock.Create(ctx, spec); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: template script failed", arilxc.ErrTemplateDownload)
+}
+
+func (p *partialCreateBackend) Destroy(ctx context.Context, name core.ContainerName) error {
+	p.mu.Lock()
+	if p.storage.has(name.String()) {
+		p.destroyedWhileMount = true
+	}
+	p.mu.Unlock()
+	if p.destroyErr != nil {
+		return p.destroyErr
+	}
+	return p.Mock.Destroy(ctx, name)
+}
+
+func TestCreateFailureWithPartialDefinition(t *testing.T) {
+	tests := []struct {
+		name       string
+		destroyErr error
+		wantCode   string
+		wantGone   bool
+	}{
+		{"cleaned up dataset first", nil, "template_download_failed", true},
+		{"destroy fails", errors.New("lxc destroy failed"), jobs.CodeRollbackIncomplete, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			b := &partialCreateBackend{Mock: f.mock, storage: f.storage, destroyErr: tt.destroyErr}
+			f.svc.o.Backend = b
+			id, err := f.svc.Create(context.Background(), CreateRequest{Name: cn(t, "half")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			j := f.wait(t, id)
+			if j.Status != jobs.StatusFailed || j.ErrorStep != "create_rootfs" || j.ErrorCode != tt.wantCode {
+				t.Fatalf("job status=%s step=%s code=%s", j.Status, j.ErrorStep, j.ErrorCode)
+			}
+			if f.storage.has("half") {
+				t.Error("dataset left behind")
+			}
+			b.mu.Lock()
+			if b.destroyedWhileMount {
+				t.Error("LXC Destroy ran while the dataset still existed")
+			}
+			b.mu.Unlock()
+			_, err = f.mock.Info(context.Background(), cn(t, "half"))
+			if gone := errors.Is(err, arilxc.ErrNotFound); gone != tt.wantGone {
+				t.Errorf("definition gone = %v, want %v", gone, tt.wantGone)
+			}
+		})
 	}
 }
