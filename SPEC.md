@@ -289,12 +289,15 @@ Base path: `/api/v1`. JSON in and out. Auth via session cookie (§12). Errors us
 | 401 / 403 | Not logged in / CSRF failure |
 | 404 | Not found |
 | 409 | Conflict (name exists, wrong state) |
+| 429 | Too many failed logins (`rate_limited`, with `Retry-After` in seconds) |
 | 500 | Internal error (logged with request ID) |
 | 503 | Daemon shutting down (`shutting_down`) |
 
 Requests are decoded strictly: unknown fields, trailing data and bodies over 1 MiB are rejected
 with `400 invalid_request`. Every mutating request (`POST`, `PATCH`, `PUT`, `DELETE`) must send
-`X-Arilbox-Request: 1` (`403 csrf_failed` otherwise); this is enforced from M2, sessions from M3.
+`X-Arilbox-Request: 1` (`403 csrf_failed` otherwise). Every endpoint except `GET /health`,
+`GET|POST /setup` and `POST /auth/login` needs a valid session (`401 unauthorized` otherwise);
+mutating endpoints are written to the audit log (§12).
 
 Stable error codes (the UI translates by code; never rename one):
 
@@ -306,13 +309,20 @@ Stable error codes (the UI translates by code; never rename one):
 | `invalid_template` | 400 | Template not on the §5.5 allow-list |
 | `storage_not_found` | 400 | Unknown storage pool |
 | `not_implemented` | 400 | Field or option belongs to a later milestone (e.g. `gpu` before M5) |
+| `weak_password` | 400 | New password shorter than 12 characters, longer than 1024 bytes or not UTF-8 |
+| `wrong_password` | 400 | Password change: the current password is wrong |
+| `unauthorized` | 401 | No valid session |
+| `invalid_credentials` | 401 | Login: unknown user or wrong password (never says which) |
 | `csrf_failed` | 403 | Missing `X-Arilbox-Request: 1` |
+| `invalid_setup_token` | 403 | First-run setup with a wrong token |
 | `not_found` / `method_not_allowed` | 404 / 405 | Unknown path / method |
 | `container_not_found` | 404 | No managed container with that name |
 | `job_not_found` | 404 | No job with that ID |
 | `container_exists` | 409 | Name taken (managed or unmanaged LXC container, or leftover dataset) |
 | `container_wrong_state` | 409 | Operation not allowed in the current state |
 | `target_busy` | 409 | Another job is active for this container |
+| `setup_not_needed` | 409 | First-run setup when the admin already exists |
+| `rate_limited` | 429 | Too many failed logins or setup attempts from this address |
 | `shutting_down` | 503 | The daemon is stopping |
 | `internal_error` | 500 | Unexpected; details only in the log |
 
@@ -320,10 +330,12 @@ Stable error codes (the UI translates by code; never rename one):
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/auth/login` | `{ "username", "password" }` → sets session cookie |
-| POST | `/auth/logout` | Ends session |
-| GET | `/auth/me` | Current user |
-| POST | `/auth/password` | Change password `{ "current", "new" }` |
+| GET | `/setup` | `{ "needed": bool }`; no session needed |
+| POST | `/setup` | `{ "token", "username", "password" }` → `201 { "user" }`, creates the admin and sets the session cookie; only while no user exists |
+| POST | `/auth/login` | `{ "username", "password" }` → `{ "user" }`, sets session cookie |
+| POST | `/auth/logout` | Ends session, clears the cookie → `204` |
+| GET | `/auth/me` | `{ "user": { "username", "created_at" } }` |
+| POST | `/auth/password` | Change password `{ "current", "new" }` → `204`; ends all other sessions |
 
 ### 7.2 Host
 
@@ -630,17 +642,27 @@ on failure **restore snapshot automatically** and mark job failed with reason.
 
 ## 12. Authentication & security
 
-- **Single admin user** in v1, created at first start: daemon prints a one-time setup URL with a
-  token to the journal; the first visit sets username + password.
+- **Single admin user** in v1, created at first start: while no user exists, the daemon prints a
+  one-time setup URL `https://<host>:<port>/#/setup?token=<256-bit token>` to the journal at
+  every start (the token is in the fragment, so it is never sent to a server or in a Referer;
+  it lives only in memory). The first visit sets username (`^[a-z][a-z0-9_-]{0,31}$`) and
+  password (at least 12 characters).
 - Passwords hashed with **argon2id** (memory 64 MiB, iterations 3, parallelism 1).
-- Sessions: random 256-bit ID, server-side in SQLite, cookie `HttpOnly; Secure; SameSite=Strict`,
-  idle timeout 8 h, absolute timeout 7 days.
+- Sessions: random 256-bit ID, server-side in SQLite (only its SHA-256 is stored), cookie
+  `arilbox_session` with `HttpOnly; Secure; SameSite=Strict; Path=/`, idle timeout 8 h, absolute
+  timeout 7 days. Changing the password ends all other sessions.
 - CSRF: `SameSite=Strict` + required header `X-Arilbox-Request: 1` on all mutating requests.
-- Login rate limiting: 5 failures / 15 min per IP, then backoff.
+- Login rate limiting: 5 failures / 15 min per client IP (failed logins and wrong setup tokens);
+  further attempts get `429` until the oldest failure is 15 min old. Unknown users and wrong
+  passwords cost the same hashing work.
 - HTTPS only (Go `crypto/tls`, TLS 1.2+), default bind `0.0.0.0:8443`; self-signed cert generated at first start
   in `/etc/arilbox/tls/`; user can replace cert and key.
 - Containers unprivileged with generated AppArmor profiles; no privileged mode in v1.
-- Audit log table: login, logout, failed login, every mutating API call (user, action, target, time).
+- Audit log table (`audit_log`): `auth.setup`, `auth.setup_failed`, `auth.login`,
+  `auth.login_failed`, and every mutating API call (`auth.logout`, `auth.password`,
+  `container.create`, `.start`, `.stop`, `.restart`, `.delete`, `.console`) with user, action,
+  target, client IP, request ID, response status and time. Failed logins record the attempted
+  username only if it is a valid username. No UI in v1.
 - Optional TOTP 2FA: **later** (M6).
 
 ---
