@@ -1,0 +1,228 @@
+/* Arilbox UI. Logical properties only (RTL-ready, CLAUDE.md); light and
+   dark themes via custom properties. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --text: #1c2430;
+  --muted: #5b6677;
+  --border: #d9dee5;
+  --accent: #b3263e; /* pomegranate */
+  --accent-text: #ffffff;
+  --ok: #1d7a46;
+  --warn: #a15c00;
+  --bad: #b3261e;
+  --focus: #2f6fdf;
+  --radius: 8px;
+  --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+  --mono: ui-monospace, 'SFMono-Regular', 'DejaVu Sans Mono', Menlo, monospace;
+}
+
+:root[data-theme='dark'] {
+  --bg: #12161c;
+  --surface: #1b2129;
+  --text: #e6e9ee;
+  --muted: #9aa5b4;
+  --border: #2d3540;
+  --accent: #e0566c;
+  --accent-text: #12161c;
+  --ok: #4cc283;
+  --warn: #e0a243;
+  --bad: #f07067;
+  --focus: #7aa7ff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 var(--font);
+}
+
+a {
+  color: inherit;
+}
+
+h1 {
+  font-size: 1.5rem;
+  margin-block: 0 1rem;
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin-block: 0 0.75rem;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+button,
+.button {
+  font: inherit;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding-block: 0.35rem;
+  padding-inline: 0.8rem;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+button.danger {
+  color: var(--bad);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding-block: 0.4rem;
+  padding-inline: 0.6rem;
+  inline-size: 100%;
+}
+
+input[type='checkbox'] {
+  inline-size: auto;
+}
+
+label {
+  display: block;
+  font-weight: 600;
+  margin-block-end: 0.25rem;
+}
+
+.field {
+  margin-block-end: 1rem;
+}
+
+.help {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin-block-start: 0.25rem;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem;
+}
+
+.grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+}
+
+.error {
+  color: var(--bad);
+  margin-block: 0.5rem;
+}
+
+.notice {
+  color: var(--ok);
+  margin-block: 0.5rem;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+dl.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0;
+}
+
+dl.facts dt {
+  color: var(--muted);
+}
+
+dl.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+table {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  text-align: start;
+  padding-block: 0.5rem;
+  padding-inline: 0.5rem;
+  border-block-end: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.mono {
+  font-family: var(--mono);
+}
+
+.auth-page {
+  max-inline-size: 26rem;
+  margin-block: 10vh;
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+
+/* Tables become stacked cards on narrow screens. */
+@media (max-width: 40rem) {
+  table.responsive thead {
+    display: none;
+  }
+  table.responsive tr {
+    display: block;
+    border-block-end: 1px solid var(--border);
+    padding-block: 0.5rem;
+  }
+  table.responsive td {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    border: 0;
+    padding-block: 0.2rem;
+  }
+  table.responsive td::before {
+    content: attr(data-label);
+    color: var(--muted);
+  }
+}
