@@ -182,9 +182,32 @@ func TestCheckIncludes(t *testing.T) {
 		"/usr/share/lxc/config/sub/x.conf",
 		"/usr/share/lxc/config/nesting",
 		"relative.conf",
+		"",
 	} {
 		if err := CheckIncludes([]string{bad}); !errors.Is(err, ErrForbiddenInclude) {
 			t.Errorf("CheckIncludes(%q) error = %v, want ErrForbiddenInclude", bad, err)
 		}
+	}
+}
+
+func TestConfigIncludes(t *testing.T) {
+	data := []byte(`# Template used to create this container: /usr/share/lxc/templates/lxc-download
+# lxc.include = /etc/commented-out.conf
+lxc.include = /usr/share/lxc/config/common.conf
+lxc.include=/usr/share/lxc/config/userns.conf
+  lxc.include =   /usr/share/lxc/config/debian.common.conf  
+lxc.arch = linux64
+lxc.rootfs.path = dir:/var/lib/lxc/x/rootfs
+`)
+	want := []string{
+		"/usr/share/lxc/config/common.conf",
+		"/usr/share/lxc/config/userns.conf",
+		"/usr/share/lxc/config/debian.common.conf",
+	}
+	if diff := cmp.Diff(want, ConfigIncludes(data)); diff != "" {
+		t.Errorf("ConfigIncludes mismatch (-want +got):\n%s", diff)
+	}
+	if got := ConfigIncludes(nil); got != nil {
+		t.Errorf("ConfigIncludes(nil) = %q, want nil", got)
 	}
 }

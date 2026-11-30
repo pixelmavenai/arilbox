@@ -185,6 +185,24 @@ func mbToBytes(mb int) string {
 	return strconv.FormatInt(int64(mb)<<20, 10)
 }
 
+// ConfigIncludes returns the values of all lxc.include lines in the text of
+// a saved LXC config file. liblxc expands includes while loading and does not
+// return them through get_config_item, so they must be read from the file.
+func ConfigIncludes(data []byte) []string {
+	var out []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if ok && strings.TrimSpace(key) == "lxc.include" {
+			out = append(out, strings.TrimSpace(value))
+		}
+	}
+	return out
+}
+
 // CheckIncludes verifies that every lxc.include value written by the download
 // template points to a .conf file directly inside IncludeDir.
 func CheckIncludes(values []string) error {

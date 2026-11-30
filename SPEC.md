@@ -198,7 +198,8 @@ The download template appends `lxc.include` lines for LXC's own distro configs (
 `/usr/share/lxc/config/debian.common.conf`, `…userns.conf`), which provide capability drops and
 mounts. These are kept, but only `.conf` files directly in `/usr/share/lxc/config/` are allowed;
 after create the daemon re-reads the config and fails (and cleans up) if any other include
-appears or if the idmap, AppArmor profile or nesting value changed.
+appears or if the idmap, AppArmor profile or nesting value changed. Includes are read from the
+saved config file itself, since liblxc expands them on load and does not report them as items.
 
 `nesting = true` (needed for Podman inside a container) sets `lxc.apparmor.allow_nesting = 1`
 and the required `lxc.mount.auto` entries.

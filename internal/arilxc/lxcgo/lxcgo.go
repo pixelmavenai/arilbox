@@ -300,7 +300,11 @@ func (b *Backend) verifyConfig(ctx context.Context, name core.ContainerName) err
 		return err
 	}
 	defer release(c)
-	if err := arilxc.CheckIncludes(c.ConfigItem("lxc.include")); err != nil {
+	data, err := os.ReadFile(c.ConfigFileName())
+	if err != nil {
+		return fmt.Errorf("create %s: read config: %w", name, err)
+	}
+	if err := arilxc.CheckIncludes(arilxc.ConfigIncludes(data)); err != nil {
 		return fmt.Errorf("create %s: %w", name, err)
 	}
 	want := map[string][]string{
