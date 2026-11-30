@@ -449,7 +449,16 @@ func (r *Runner) cancelCode() string {
 }
 
 // finish records the final status, emits job_finished and closes subscribers.
+// The target is freed first: anyone who sees the final status (Get, events)
+// must be able to submit the next job for it at once. The job stays in byID
+// until release, so Get and Follow keep working meanwhile.
 func (r *Runner) finish(ctx context.Context, ru *run, st Status, code, step, msg string) {
+	r.mu.Lock()
+	if r.active[ru.job.Target] == ru {
+		delete(r.active, ru.job.Target)
+	}
+	r.mu.Unlock()
+
 	now := r.now()
 	ru.mu.Lock()
 	ru.job.Status = st

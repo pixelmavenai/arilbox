@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -555,5 +556,34 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("condition not met in time")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A job that reports a final status must already have released its target:
+// clients (UI, tests) submit the next action as soon as they see "succeeded".
+func TestTargetFreeOnceFinishedIsVisible(t *testing.T) {
+	r, _, _ := newRunner(t)
+	tr := &trace{}
+	for i := range 50 {
+		id, err := r.Submit(context.Background(), Spec{Kind: "k", Target: "web", Steps: []Step{tstep(tr, "a", stepOpts{})}})
+		if err != nil {
+			t.Fatalf("round %d: Submit: %v", i, err)
+		}
+		// Poll without sleeping so the window between "status final" and
+		// "target released" is hit if it exists.
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			j, err := r.Get(context.Background(), id)
+			if err == nil && j.Status.Finished() {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("round %d: job did not finish", i)
+			}
+			runtime.Gosched()
+		}
+		if r.Busy("web") {
+			t.Fatalf("round %d: target still busy after the job reported a final status", i)
+		}
 	}
 }
