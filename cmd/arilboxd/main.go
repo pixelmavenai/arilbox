@@ -115,7 +115,7 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 			break
 		}
 	}
-	paths, err := execx.Resolve(required, nil)
+	paths, err := execx.Resolve(required, []execx.Program{execx.NvidiaSMI})
 	if err != nil {
 		return err
 	}
@@ -154,6 +154,7 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 	runner.Start(ctx)
 	defer runner.Wait() // after cancel: running jobs finish their compensation
 
+	host := hostinfo.NewReader()
 	svc := containers.New(containers.Options{
 		Backend:        backend,
 		Storage:        store,
@@ -165,6 +166,10 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 		RootfsPath:     backend.RootfsPath,
 		PrepareRootfs: func(name core.ContainerName) error {
 			return os.MkdirAll(backend.RootfsPath(name), 0o755)
+		},
+		GPUAvailable: func(ctx context.Context) bool {
+			c, err := host.Capabilities(ctx)
+			return err == nil && c.NVIDIA
 		},
 		Logger: log,
 	})
@@ -186,8 +191,9 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 			slog.String("setup_url", setupURL(cfg.Server.Bind, tok)))
 	}
 	handler := api.New(api.Options{
-		Logger: log, Host: hostinfo.NewReader(), Containers: svc, Jobs: runner,
+		Logger: log, Host: host, Containers: svc, Jobs: runner,
 		Auth: authn, Audit: audit.New(conn, nil), UI: web.Dist(), Storage: store, Version: version,
+		GPUs: hostinfo.GPUQuery{Run: run},
 	})
 
 	// Two long-running parts; the first to fail stops the other.

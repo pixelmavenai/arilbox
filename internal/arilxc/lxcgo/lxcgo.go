@@ -269,6 +269,7 @@ func (b *Backend) Create(ctx context.Context, spec arilxc.CreateSpec) (err error
 		LogFile:   b.LogPath(spec.Name),
 		Nesting:   spec.Nesting,
 		GPU:       spec.GPU,
+		GPUs:      spec.GPUs,
 		Mounts:    spec.Mounts,
 	})
 	if err != nil {
@@ -310,12 +311,12 @@ func (b *Backend) Create(ctx context.Context, spec arilxc.CreateSpec) (err error
 	}); err != nil {
 		return fmt.Errorf("create %s: %w: %w", spec.Name, arilxc.ErrTemplateDownload, err)
 	}
-	return b.verifyConfig(ctx, spec.Name)
+	return b.verifyConfig(ctx, spec.Name, spec.Nesting)
 }
 
 // verifyConfig re-reads the saved config with a fresh handle and checks the
 // security-relevant items survived (the template appends its own lines).
-func (b *Backend) verifyConfig(ctx context.Context, name core.ContainerName) error {
+func (b *Backend) verifyConfig(ctx context.Context, name core.ContainerName, nesting bool) error {
 	c, err := b.openDefined(ctx, name)
 	if err != nil {
 		return err
@@ -331,7 +332,7 @@ func (b *Backend) verifyConfig(ctx context.Context, name core.ContainerName) err
 	want := map[string][]string{
 		"lxc.idmap":                  {"u 0 100000 65536", "g 0 100000 65536"},
 		"lxc.apparmor.profile":       {"generated"},
-		"lxc.apparmor.allow_nesting": {"0"},
+		"lxc.apparmor.allow_nesting": {arilxc.NestingValue(nesting)},
 	}
 	for key, values := range want {
 		if got := c.ConfigItem(key); !slices.Equal(got, values) {
@@ -518,9 +519,12 @@ const maxExecOutput = 1 << 20
 // container as root with a clean environment and waits for it. liblxc cannot
 // cancel an attached process, so callers must only run commands that end on
 // their own (e.g. with their own timeout flag).
-func (b *Backend) Exec(ctx context.Context, name core.ContainerName, cmd []string) (arilxc.ExecOutput, error) {
+func (b *Backend) Exec(ctx context.Context, name core.ContainerName, cmd []string, stdin []byte) (arilxc.ExecOutput, error) {
 	if len(cmd) == 0 {
 		return arilxc.ExecOutput{}, fmt.Errorf("exec: empty command")
+	}
+	if len(stdin) > arilxc.MaxExecStdin {
+		return arilxc.ExecOutput{}, fmt.Errorf("exec: stdin is larger than %d bytes", arilxc.MaxExecStdin)
 	}
 	c, err := b.openDefined(ctx, name)
 	if err != nil {
@@ -531,17 +535,31 @@ func (b *Backend) Exec(ctx context.Context, name core.ContainerName, cmd []strin
 		return arilxc.ExecOutput{}, fmt.Errorf("%w: %s is not running", arilxc.ErrWrongState, name)
 	}
 
-	devNull, err := os.Open(os.DevNull)
+	in, err := os.Open(os.DevNull)
 	if err != nil {
 		return arilxc.ExecOutput{}, fmt.Errorf("exec: %w", err)
 	}
-	defer func() { _ = devNull.Close() }()
+	defer func() { _ = in.Close() }()
+	var inW *os.File
+	if stdin != nil {
+		_ = in.Close()
+		if in, inW, err = os.Pipe(); err != nil {
+			return arilxc.ExecOutput{}, fmt.Errorf("exec: %w", err)
+		}
+	}
+	closeInW := func() {
+		if inW != nil {
+			_ = inW.Close()
+		}
+	}
 	outR, outW, err := os.Pipe()
 	if err != nil {
+		closeInW()
 		return arilxc.ExecOutput{}, fmt.Errorf("exec: %w", err)
 	}
 	errR, errW, err := os.Pipe()
 	if err != nil {
+		closeInW()
 		_ = outR.Close()
 		_ = outW.Close()
 		return arilxc.ExecOutput{}, fmt.Errorf("exec: %w", err)
@@ -556,14 +574,25 @@ func (b *Backend) Exec(ctx context.Context, name core.ContainerName, cmd []strin
 	}
 	wg.Go(func() { readAll(outR, &stdout) })
 	wg.Go(func() { readAll(errR, &stderr) })
+	if inW != nil {
+		// Write stdin, then close so the command sees EOF. A command that
+		// exits early makes the write fail with EPIPE, which is fine.
+		wg.Go(func() {
+			defer func() { _ = inW.Close() }()
+			_, _ = inW.Write(stdin)
+		})
+	}
 
 	opts := lxc.DefaultAttachOptions
 	opts.ClearEnv = true
 	opts.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
-	opts.StdinFd = devNull.Fd()
+	opts.StdinFd = in.Fd()
 	opts.StdoutFd = outW.Fd()
 	opts.StderrFd = errW.Fd()
 	status, runErr := c.RunCommandStatus(slices.Clone(cmd), opts)
+	// Close our read end of stdin: a command that exited without reading
+	// all of it then makes the writer fail with EPIPE instead of blocking.
+	_ = in.Close()
 	_ = outW.Close()
 	_ = errW.Close()
 	wg.Wait()

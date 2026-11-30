@@ -6,6 +6,7 @@ import (
 	"math"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -107,9 +108,54 @@ type ContainerConfig struct {
 	Bridge    string // from daemon config (validated there)
 	Autostart bool
 	LogFile   string // absolute path chosen by the daemon
-	Nesting   bool   // M5; rejected for now
-	GPU       bool   // M5; rejected for now
+	Nesting   bool   // allow nested containers (Podman inside, SPEC §5.3)
+	GPU       bool   // NVIDIA hook (SPEC §10)
+	GPUs      []int  // GPU indices for NVIDIA_VISIBLE_DEVICES; empty means all
 	Mounts    []Mount
+}
+
+// NVIDIAHook is the LXC mount hook that injects the host's NVIDIA driver
+// libraries and device nodes (SPEC §10). It ships with the lxc package.
+const NVIDIAHook = "/usr/share/lxc/hooks/nvidia"
+
+// maxGPUIndex bounds GPU indices in GPUs.
+const maxGPUIndex = 63
+
+// ValidateGPUs checks GPU indices: each 0-63, no duplicates.
+func ValidateGPUs(gpus []int) error {
+	seen := map[int]bool{}
+	for _, g := range gpus {
+		if g < 0 || g > maxGPUIndex {
+			return fmt.Errorf("%w: GPU index %d out of range 0-%d", ErrInvalidConfig, g, maxGPUIndex)
+		}
+		if seen[g] {
+			return fmt.Errorf("%w: GPU index %d listed twice", ErrInvalidConfig, g)
+		}
+		seen[g] = true
+	}
+	return nil
+}
+
+// visibleDevices renders NVIDIA_VISIBLE_DEVICES: "all", or the sorted indices.
+func visibleDevices(gpus []int) string {
+	if len(gpus) == 0 {
+		return "all"
+	}
+	sorted := slices.Clone(gpus)
+	slices.Sort(sorted)
+	parts := make([]string, len(sorted))
+	for i, g := range sorted {
+		parts[i] = strconv.Itoa(g)
+	}
+	return strings.Join(parts, ",")
+}
+
+// NestingValue is the lxc.apparmor.allow_nesting value for nesting.
+func NestingValue(nesting bool) string {
+	if nesting {
+		return "1"
+	}
+	return "0"
 }
 
 // Mount bind-mounts a host directory (a data volume) into the container.
@@ -166,11 +212,11 @@ func RenderConfig(c ContainerConfig) ([]ConfigItem, error) {
 	if c.Name.IsZero() {
 		return nil, fmt.Errorf("%w: empty name", ErrInvalidConfig)
 	}
-	if c.Nesting {
-		return nil, fmt.Errorf("%w: nesting (planned for M5)", ErrNotImplemented)
+	if !c.GPU && len(c.GPUs) > 0 {
+		return nil, fmt.Errorf("%w: GPU indices given without GPU", ErrInvalidConfig)
 	}
-	if c.GPU {
-		return nil, fmt.Errorf("%w: GPU sharing (planned for M5)", ErrNotImplemented)
+	if err := ValidateGPUs(c.GPUs); err != nil {
+		return nil, err
 	}
 	limits, err := LimitItems(c.Limits)
 	if err != nil {
@@ -194,7 +240,7 @@ func RenderConfig(c ContainerConfig) ([]ConfigItem, error) {
 		{"lxc.idmap", "u " + idmap},
 		{"lxc.idmap", "g " + idmap},
 		{"lxc.apparmor.profile", "generated"},
-		{"lxc.apparmor.allow_nesting", "0"},
+		{"lxc.apparmor.allow_nesting", NestingValue(c.Nesting)},
 		{"lxc.net.0.type", "veth"},
 		{"lxc.net.0.link", c.Bridge},
 		{"lxc.net.0.flags", "up"},
@@ -213,6 +259,13 @@ func RenderConfig(c ContainerConfig) ([]ConfigItem, error) {
 			return nil, err
 		}
 		items = append(items, ConfigItem{"lxc.mount.entry", e})
+	}
+	if c.GPU {
+		items = append(items,
+			ConfigItem{"lxc.hook.mount", NVIDIAHook},
+			ConfigItem{"lxc.environment", "NVIDIA_VISIBLE_DEVICES=" + visibleDevices(c.GPUs)},
+			ConfigItem{"lxc.environment", "NVIDIA_DRIVER_CAPABILITIES=compute,utility"},
+		)
 	}
 	for _, it := range items {
 		if strings.ContainsAny(it.Value, "\n\r\x00#") || strings.ContainsAny(it.Key, "\n\r\x00# =") {

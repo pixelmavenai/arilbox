@@ -70,7 +70,7 @@ func TestMockLifecycle(t *testing.T) {
 	if err := m.Destroy(ctx, name); !errors.Is(err, arilxc.ErrWrongState) {
 		t.Errorf("Destroy running error = %v, want ErrWrongState", err)
 	}
-	if _, err := m.Exec(ctx, name, []string{"true"}); err != nil {
+	if _, err := m.Exec(ctx, name, []string{"true"}, nil); err != nil {
 		t.Errorf("Exec running: %v", err)
 	}
 
@@ -80,7 +80,7 @@ func TestMockLifecycle(t *testing.T) {
 	if err := m.Stop(ctx, name, time.Second); err != nil {
 		t.Errorf("Stop of stopped container = %v, want nil (idempotent)", err)
 	}
-	if _, err := m.Exec(ctx, name, []string{"true"}); !errors.Is(err, arilxc.ErrWrongState) {
+	if _, err := m.Exec(ctx, name, []string{"true"}, nil); !errors.Is(err, arilxc.ErrWrongState) {
 		t.Errorf("Exec stopped error = %v, want ErrWrongState", err)
 	}
 
@@ -105,7 +105,7 @@ func TestMockNotFound(t *testing.T) {
 		"destroy":       func() error { return m.Destroy(ctx, name) },
 		"set_limits":    func() error { return m.SetLimits(ctx, name, arilxc.Limits{}) },
 		"set_autostart": func() error { return m.SetAutostart(ctx, name, true) },
-		"exec":          func() error { _, err := m.Exec(ctx, name, nil); return err },
+		"exec":          func() error { _, err := m.Exec(ctx, name, nil, nil); return err },
 	}
 	for op, call := range calls {
 		t.Run(op, func(t *testing.T) {

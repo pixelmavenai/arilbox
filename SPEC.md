@@ -325,7 +325,8 @@ Stable error codes (the UI translates by code; never rename one):
 | `invalid_limits` | 400 | A limit is out of range, or a disk quota is below the space already used |
 | `invalid_template` | 400 | Template not on the §5.5 allow-list |
 | `storage_not_found` | 400 | Unknown storage pool |
-| `not_implemented` | 400 | Field or option belongs to a later milestone (e.g. `gpu` before M5) |
+| `not_implemented` | 400 | Field or option belongs to a later milestone (e.g. `dir` storage pools) |
+| `gpu_unavailable` | 400 | `gpu: true` but the host has no usable NVIDIA GPU (`capabilities.nvidia = false`) |
 | `weak_password` | 400 | New password shorter than 12 characters, longer than 1024 bytes or not UTF-8 |
 | `wrong_password` | 400 | Password change: the current password is wrong |
 | `unauthorized` | 401 | No valid session |
@@ -365,7 +366,7 @@ Stable error codes (the UI translates by code; never rename one):
 | GET | `/host` | Hostname, OS, kernel, uptime, CPU/RAM totals, platform version |
 | GET | `/host/stats` | `{ "cpu_percent", "memory_total_bytes", "memory_available_bytes", "load": [1m, 5m, 15m] }`; CPU sampled over 250 ms |
 | GET | `/storage` | `{ "pools": [ { "name", "type", "used_bytes", "available_bytes" } ] }` |
-| GET | `/host/gpus` | Detected GPUs (via `nvidia-smi --query-gpu ... --format=csv`), memory, utilization |
+| GET | `/host/gpus` | `{ "gpus": [ { "index", "name", "uuid", "memory_total_bytes", "memory_used_bytes", "utilization_percent", "driver_version" } ] }` via `nvidia-smi --query-gpu … --format=csv`; empty when there is no NVIDIA GPU |
 | GET | `/host/capabilities` | `{ "zfs": bool, "nvidia": bool, "kvm": bool, "cgroup_v2": bool }` |
 
 `GET /host` response:
@@ -412,6 +413,7 @@ Create request:
   "limits": { "cores": 4, "memory_mb": 8192, "swap_mb": 0, "disk_gb": 50 },
   "network": { "bridge": "arilbox0", "mode": "dhcp" },
   "gpu": true,
+  "gpus": [0],
   "nesting": true,
   "autostart": true,
   "volumes": [ { "name": "data", "size_gb": 100, "mount": "/srv/data" } ],
@@ -422,8 +424,11 @@ Create request:
 - Only `name` is required. `template` defaults to `[defaults].template`, `storage` to
   `[defaults].storage`, `network.bridge` to the managed bridge (no other bridge yet), `mode` to
   `dhcp`. `limits` default to 0 = unlimited (`pids_max` 0 = 4096); `limits.pids_max` is accepted too.
-- Until their milestone, these return `400 not_implemented`: `gpu: true` and `nesting: true` (M5)
-  and `dir` storage pools (later). `disk_gb` sets a ZFS `refquota` on the rootfs; `volumes` follow
+- `gpu: true` adds the NVIDIA hook (§10); `gpus` lists the GPU indices to expose (0–63, each
+  once; empty or omitted = all) and is only allowed with `gpu: true`. Without a usable GPU the
+  request fails with `400 gpu_unavailable`. `nesting: true` allows nested containers (Podman
+  inside, §5.3).
+- `dir` storage pools return `400 not_implemented` (later). `disk_gb` sets a ZFS `refquota` on the rootfs; `volumes` follow
   §6.3 (`size_gb` 0 = no limit).
 - Validation and conflict checks run before the job is created.
 
@@ -451,7 +456,7 @@ Container object (`GET /containers/{name}` and list entries):
 {
   "name": "ai", "state": "running", "ipv4": ["10.88.0.23"], "ipv6": [], "pid": 12345,
   "cpu_usage_ns": 123456789, "memory_bytes": 104857600, "created_at": "2026-11-30T10:00:00Z",
-  "template": "debian/13", "gpu": false, "storage": "local-zfs",
+  "template": "debian/13", "gpu": false, "gpus": [], "storage": "local-zfs",
   "limits": { "cores": 4, "memory_mb": 8192, "swap_mb": 0, "disk_gb": 0, "pids_max": 0 },
   "bridge": "arilbox0", "nesting": false, "autostart": true, "description": "",
   "volumes": [ { "name": "data", "size_gb": 100, "mount": "/srv/data", "used_bytes": 1048576 } ],
@@ -582,7 +587,7 @@ lines (`: heartbeat`) are sent every 15 s.
 
 ```
 lxc.hook.mount = /usr/share/lxc/hooks/nvidia
-lxc.environment = NVIDIA_VISIBLE_DEVICES=all
+lxc.environment = NVIDIA_VISIBLE_DEVICES=all            # or the requested indices, e.g. 0,2
 lxc.environment = NVIDIA_DRIVER_CAPABILITIES=compute,utility
 ```
 

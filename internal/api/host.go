@@ -83,3 +83,34 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		MemoryAvailableBytes: st.MemoryAvailableBytes, Load: st.Load,
 	})
 }
+
+type gpuBody struct {
+	Index              int    `json:"index"`
+	Name               string `json:"name"`
+	UUID               string `json:"uuid"`
+	MemoryTotalBytes   uint64 `json:"memory_total_bytes"`
+	MemoryUsedBytes    uint64 `json:"memory_used_bytes"`
+	UtilizationPercent int    `json:"utilization_percent"`
+	DriverVersion      string `json:"driver_version"`
+}
+
+type gpusResponse struct {
+	GPUs []gpuBody `json:"gpus"`
+}
+
+// handleGPUs serves GET /api/v1/host/gpus (SPEC §7.2): an empty list when
+// the host has no NVIDIA GPU.
+func (s *Server) handleGPUs(w http.ResponseWriter, r *http.Request) {
+	resp := gpusResponse{GPUs: []gpuBody{}}
+	if s.gpus != nil {
+		gpus, err := s.gpus.GPUs(r.Context())
+		if err != nil {
+			s.writeError(w, r, fmt.Errorf("list GPUs: %w", err))
+			return
+		}
+		for _, g := range gpus {
+			resp.GPUs = append(resp.GPUs, gpuBody(g))
+		}
+	}
+	s.writeJSON(w, http.StatusOK, resp)
+}

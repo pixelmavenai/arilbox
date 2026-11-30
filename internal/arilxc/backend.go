@@ -33,7 +33,10 @@ type ContainerBackend interface {
 	SetLimits(ctx context.Context, name core.ContainerName, limits Limits) error
 	// SetAutostart sets whether the container starts with the host.
 	SetAutostart(ctx context.Context, name core.ContainerName, autostart bool) error
-	Exec(ctx context.Context, name core.ContainerName, cmd []string) (ExecOutput, error)
+	// Exec runs cmd (no shell) as root in a running container, feeding it
+	// stdin (nil: /dev/null; at most MaxExecStdin bytes), and returns its
+	// bounded output and exit code.
+	Exec(ctx context.Context, name core.ContainerName, cmd []string, stdin []byte) (ExecOutput, error)
 	// Console starts an interactive login shell as root in a running
 	// container on a new pseudo-terminal of the given size. Closing the
 	// Console ends the shell. A stopped container is ErrWrongState.
@@ -143,10 +146,14 @@ type CreateSpec struct {
 	Limits    Limits
 	Network   Network
 	GPU       bool
+	GPUs      []int // indices for NVIDIA_VISIBLE_DEVICES; empty means all
 	Nesting   bool
 	Autostart bool
 	Mounts    []Mount // data volumes, already created by storage
 }
+
+// MaxExecStdin bounds the stdin given to Exec.
+const MaxExecStdin = 1 << 20
 
 // ExecOutput is the result of running a command inside a container.
 type ExecOutput struct {

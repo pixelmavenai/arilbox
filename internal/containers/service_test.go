@@ -236,8 +236,9 @@ func TestCreateValidation(t *testing.T) {
 		wantErr error
 	}{
 		{"zero name", CreateRequest{}, ErrInvalidRequest},
-		{"gpu", CreateRequest{Name: cn(t, "a"), GPU: true}, ErrNotImplemented},
-		{"nesting", CreateRequest{Name: cn(t, "a"), Nesting: true}, ErrNotImplemented},
+		{"gpu without nvidia", CreateRequest{Name: cn(t, "a"), GPU: true}, ErrGPUUnavailable},
+		{"gpus without gpu", CreateRequest{Name: cn(t, "a"), GPUs: []int{0}}, ErrInvalidRequest},
+		{"bad gpu index", CreateRequest{Name: cn(t, "a"), GPU: true, GPUs: []int{99}}, ErrInvalidRequest},
 		{"too many volumes", CreateRequest{Name: cn(t, "a"), Volumes: make([]VolumeRequest, MaxVolumes+1)}, ErrInvalidRequest},
 		{"volume without path", CreateRequest{Name: cn(t, "a"), Volumes: []VolumeRequest{{Name: vn(t, "data")}}}, ErrInvalidRequest},
 		{"duplicate volume", CreateRequest{Name: cn(t, "a"), Volumes: []VolumeRequest{

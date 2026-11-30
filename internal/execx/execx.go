@@ -19,15 +19,17 @@ type Program int
 
 // Allow-listed programs. Adding one requires a reason in the commit message.
 const (
-	Zfs     Program = iota + 1 // ZFS datasets for container storage
-	Nft                        // NAT table for the managed bridge
-	Dnsmasq                    // DHCP + DNS on the managed bridge (supervised)
+	Zfs       Program = iota + 1 // ZFS datasets for container storage
+	Nft                          // NAT table for the managed bridge
+	Dnsmasq                      // DHCP + DNS on the managed bridge (supervised)
+	NvidiaSMI                    // read-only GPU inventory for GET /host/gpus (optional)
 )
 
 var programNames = map[Program]string{
-	Zfs:     "zfs",
-	Nft:     "nft",
-	Dnsmasq: "dnsmasq",
+	Zfs:       "zfs",
+	Nft:       "nft",
+	Dnsmasq:   "dnsmasq",
+	NvidiaSMI: "nvidia-smi",
 }
 
 // String returns the program's executable name.

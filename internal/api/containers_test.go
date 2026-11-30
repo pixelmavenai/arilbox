@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ type apiFixture struct {
 	mock    *arilxc.Mock
 	runner  *jobs.Runner
 	storage *storagetest.Fake
+	gpu     *atomic.Bool // whether the fake host has an NVIDIA GPU
 }
 
 func newAPIFixture(t *testing.T) *apiFixture {
@@ -43,7 +45,9 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	t.Cleanup(func() { cancel(); runner.Wait() })
 	mock := arilxc.NewMock()
 	fake := storagetest.New()
+	gpu := new(atomic.Bool)
 	svc := containers.New(containers.Options{
+		GPUAvailable: func(context.Context) bool { return gpu.Load() },
 		Backend: mock, Storage: fake, Jobs: runner, Store: containers.NewStore(conn),
 		Bridge: "arilbox0", DefaultStorage: "local-zfs", DefaultTpl: arilxc.Template{Distro: "debian", Release: "13"},
 		RootfsPath: func(n core.ContainerName) string { return "/var/lib/lxc/" + n.String() + "/rootfs" },
@@ -54,7 +58,7 @@ func newAPIFixture(t *testing.T) *apiFixture {
 		Logger: slog.New(slog.DiscardHandler), Host: fakeHost{info: testHostInfo},
 		Containers: svc, Jobs: runner, Auth: authn, Audit: al, Version: "test", SSEHeartbeat: 20 * time.Millisecond,
 	})
-	return &apiFixture{srv: &testServer{Server: srv, token: tok, authn: authn, audit: al}, mock: mock, runner: runner, storage: fake}
+	return &apiFixture{srv: &testServer{Server: srv, token: tok, authn: authn, audit: al}, mock: mock, runner: runner, storage: fake, gpu: gpu}
 }
 
 func (f *apiFixture) req(t *testing.T, method, path, body string, csrf bool) *httptest.ResponseRecorder {
@@ -186,8 +190,8 @@ func TestContainerAPIErrors(t *testing.T) {
 		{"bad limits", "POST", "/api/v1/containers", `{"name":"a","limits":{"memory_mb":1}}`, true, 400, "invalid_limits"},
 		{"unknown pool", "POST", "/api/v1/containers", `{"name":"a","storage":"nope"}`, true, 400, "storage_not_found"},
 		{"dir pool", "POST", "/api/v1/containers", `{"name":"a","storage":"local-dir"}`, true, 400, "not_implemented"},
-		{"gpu", "POST", "/api/v1/containers", `{"name":"a","gpu":true}`, true, 400, "not_implemented"},
-		{"nesting", "POST", "/api/v1/containers", `{"name":"a","nesting":true}`, true, 400, "not_implemented"},
+		{"gpu", "POST", "/api/v1/containers", `{"name":"a","gpu":true}`, true, 400, "gpu_unavailable"},
+		{"gpu index", "POST", "/api/v1/containers", `{"name":"a","gpus":[0]}`, true, 400, "invalid_request"},
 		{"bad volume name", "POST", "/api/v1/containers", `{"name":"a","volumes":[{"name":"D","mount":"/d"}]}`, true, 400, "invalid_name"},
 		{"bad mount", "POST", "/api/v1/containers", `{"name":"a","volumes":[{"name":"d","mount":"/proc/x"}]}`, true, 400, "invalid_name"},
 		{"volume field", "POST", "/api/v1/containers", `{"name":"a","volumes":[{"name":"d","mount":"/d","x":1}]}`, true, 400, "invalid_request"},

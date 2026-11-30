@@ -28,6 +28,7 @@ type containerResponse struct {
 	CreatedAt   time.Time    `json:"created_at"`
 	Template    string       `json:"template"`
 	GPU         bool         `json:"gpu"`
+	GPUs        []int        `json:"gpus"`
 	AppID       string       `json:"app_id,omitempty"`
 	Storage     string       `json:"storage"`
 	Limits      limitsBody   `json:"limits"`
@@ -59,6 +60,7 @@ func toContainerResponse(c containers.Container) containerResponse {
 		CreatedAt:   c.CreatedAt.UTC(),
 		Template:    c.Template,
 		GPU:         c.GPU,
+		GPUs:        nonNilInts(c.GPUs),
 		AppID:       c.AppID,
 		Storage:     c.Storage,
 		Limits:      limitsBody(c.Limits),
@@ -143,6 +145,7 @@ type createRequest struct {
 		Mode   string `json:"mode"`
 	} `json:"network"`
 	GPU         bool   `json:"gpu"`
+	GPUs        []int  `json:"gpus"`
 	Nesting     bool   `json:"nesting"`
 	Autostart   bool   `json:"autostart"`
 	Description string `json:"description"`
@@ -189,6 +192,7 @@ func (s *Server) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 		Bridge:      req.Network.Bridge,
 		NetworkMode: req.Network.Mode,
 		GPU:         req.GPU,
+		GPUs:        req.GPUs,
 		Nesting:     req.Nesting,
 		Autostart:   req.Autostart,
 		Volumes:     vols,
@@ -270,4 +274,11 @@ func (s *Server) accepted(w http.ResponseWriter, r *http.Request) func(string, e
 		}
 		s.writeJSON(w, http.StatusAccepted, jobAcceptedResponse{JobID: id})
 	}
+}
+
+func nonNilInts(v []int) []int {
+	if v == nil {
+		return []int{}
+	}
+	return v
 }

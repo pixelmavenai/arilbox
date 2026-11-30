@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,6 +42,9 @@ var (
 	ErrInvalidRequest = errors.New("invalid request")
 	// ErrNotImplemented means a requested feature belongs to a later milestone.
 	ErrNotImplemented = arilxc.ErrNotImplemented
+	// ErrGPUUnavailable means a GPU was requested but the host has no
+	// usable NVIDIA GPU (capabilities.nvidia = false).
+	ErrGPUUnavailable = errors.New("no NVIDIA GPU available")
 )
 
 // Storage is what the service needs from the storage layer.
@@ -87,6 +91,7 @@ type Options struct {
 	DefaultTpl     arilxc.Template                      // template used when a request names none
 	RootfsPath     func(name core.ContainerName) string // where the backend expects the rootfs
 	PrepareRootfs  func(name core.ContainerName) error  // recreate an empty rootfs dir before LXC destroy
+	GPUAvailable   func(ctx context.Context) bool       // NVIDIA GPU usable (SPEC §10); nil means no
 	Logger         *slog.Logger
 	Now            func() time.Time
 }
@@ -113,6 +118,7 @@ type Container struct {
 	Storage     string
 	Limits      arilxc.Limits
 	Bridge      string
+	GPUs        []int // with GPU: the GPU indices; empty means all
 	Nesting     bool
 	Autostart   bool
 	Description string
@@ -142,6 +148,7 @@ func merge(r Record, info arilxc.ContainerInfo, found bool) Container {
 		Storage:       r.Storage,
 		Limits:        r.Limits,
 		Bridge:        r.Bridge,
+		GPUs:          r.GPUs,
 		Nesting:       r.Nesting,
 		Autostart:     r.Autostart,
 		Description:   r.Description,
@@ -274,6 +281,7 @@ type CreateRequest struct {
 	Bridge      string
 	NetworkMode string
 	GPU         bool
+	GPUs        []int // with GPU: indices to expose; empty means all
 	Nesting     bool
 	Autostart   bool
 	Volumes     []VolumeRequest
@@ -315,6 +323,24 @@ func validateVolumes(vols []VolumeRequest) error {
 	return nil
 }
 
+// checkGPU validates a GPU request: indices only with gpu, each valid, and
+// the host must have a usable NVIDIA GPU.
+func (s *Service) checkGPU(ctx context.Context, gpu bool, gpus []int) error {
+	if !gpu {
+		if len(gpus) > 0 {
+			return invalid("gpus requires gpu = true")
+		}
+		return nil
+	}
+	if err := arilxc.ValidateGPUs(gpus); err != nil {
+		return invalid("%v", err)
+	}
+	if s.o.GPUAvailable == nil || !s.o.GPUAvailable(ctx) {
+		return ErrGPUUnavailable
+	}
+	return nil
+}
+
 func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrInvalidRequest}, args...)...)
 }
@@ -328,11 +354,8 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error)
 	if req.Name.IsZero() {
 		return "", invalid("name is required")
 	}
-	switch {
-	case req.GPU:
-		return "", fmt.Errorf("%w: gpu (planned for M5)", ErrNotImplemented)
-	case req.Nesting:
-		return "", fmt.Errorf("%w: nesting (planned for M5)", ErrNotImplemented)
+	if err := s.checkGPU(ctx, req.GPU, req.GPUs); err != nil {
+		return "", err
 	}
 	if err := validateVolumes(req.Volumes); err != nil {
 		return "", err
@@ -385,12 +408,16 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error)
 		Storage:   pool,
 		Limits:    req.Limits,
 		Network:   arilxc.Network{Bridge: s.o.Bridge, Mode: "dhcp"},
+		GPU:       req.GPU,
+		GPUs:      slices.Clone(req.GPUs),
+		Nesting:   req.Nesting,
 		Autostart: req.Autostart,
 		Mounts:    mounts,
 	}
 	rec := Record{
 		Name: req.Name.String(), Storage: pool, Template: tpl.String(), Limits: req.Limits,
-		Bridge: s.o.Bridge, Autostart: req.Autostart, Description: req.Description, Volumes: volRecs,
+		Bridge: s.o.Bridge, GPU: req.GPU, GPUs: slices.Clone(req.GPUs), Nesting: req.Nesting,
+		Autostart: req.Autostart, Description: req.Description, Volumes: volRecs,
 	}
 	vols := req.Volumes
 	var createdVols []core.VolumeName // to undo; adopted volumes are kept

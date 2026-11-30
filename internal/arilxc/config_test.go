@@ -59,6 +59,10 @@ func TestRenderConfigGolden(t *testing.T) {
 			b, _ := core.ParseMountPath("/var/lib/postgresql")
 			c.Mounts = []Mount{{HostPath: "/var/lib/arilbox/volumes/web/data", Path: a}, {HostPath: "/var/lib/arilbox/volumes/web/db", Path: b}}
 		}},
+		{"gpu-all", func(c *ContainerConfig) { c.GPU = true }},
+		{"gpu-some-nesting", func(c *ContainerConfig) {
+			c.GPU, c.GPUs, c.Nesting = true, []int{2, 0}, true
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.golden, func(t *testing.T) {
@@ -129,8 +133,10 @@ func TestRenderConfigRejects(t *testing.T) {
 		wantErr error
 	}{
 		{"zero name", func(c *ContainerConfig) { c.Name = core.ContainerName{} }, ErrInvalidConfig},
-		{"nesting", func(c *ContainerConfig) { c.Nesting = true }, ErrNotImplemented},
-		{"gpu", func(c *ContainerConfig) { c.GPU = true }, ErrNotImplemented},
+		{"gpu indices without gpu", func(c *ContainerConfig) { c.GPUs = []int{0} }, ErrInvalidConfig},
+		{"gpu index too big", func(c *ContainerConfig) { c.GPU, c.GPUs = true, []int{64} }, ErrInvalidConfig},
+		{"gpu index negative", func(c *ContainerConfig) { c.GPU, c.GPUs = true, []int{-1} }, ErrInvalidConfig},
+		{"gpu index twice", func(c *ContainerConfig) { c.GPU, c.GPUs = true, []int{1, 1} }, ErrInvalidConfig},
 		{"bridge injection", func(c *ContainerConfig) { c.Bridge = "br0\nlxc.include=/x" }, ErrInvalidConfig},
 		{"bridge with space", func(c *ContainerConfig) { c.Bridge = "a b" }, ErrInvalidConfig},
 		{"relative log", func(c *ContainerConfig) { c.LogFile = "log/web.log" }, ErrInvalidConfig},

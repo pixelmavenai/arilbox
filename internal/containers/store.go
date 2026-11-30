@@ -21,6 +21,7 @@ type Record struct {
 	Limits      arilxc.Limits
 	Bridge      string
 	GPU         bool
+	GPUs        []int // empty means all GPUs
 	Nesting     bool
 	Autostart   bool
 	AppID       string
@@ -65,10 +66,18 @@ func (s *Store) Insert(ctx context.Context, r Record) error {
 	if err != nil {
 		return err
 	}
+	gpus := r.GPUs
+	if gpus == nil {
+		gpus = []int{}
+	}
+	gpusText, err := json.Marshal(gpus)
+	if err != nil {
+		return err
+	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO containers (name, storage, template, limits, bridge, gpu, nesting, autostart, app_id, description, volumes, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.Name, r.Storage, r.Template, string(limits), r.Bridge, r.GPU, r.Nesting, r.Autostart, r.AppID, r.Description,
+		INSERT INTO containers (name, storage, template, limits, bridge, gpu, gpus, nesting, autostart, app_id, description, volumes, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.Name, r.Storage, r.Template, string(limits), r.Bridge, r.GPU, string(gpusText), r.Nesting, r.Autostart, r.AppID, r.Description,
 		vols, db.FormatTime(r.CreatedAt))
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
@@ -113,14 +122,14 @@ func (s *Store) Delete(ctx context.Context, name string) error {
 	return nil
 }
 
-const recordColumns = `name, storage, template, limits, bridge, gpu, nesting, autostart, app_id, description, volumes, created_at`
+const recordColumns = `name, storage, template, limits, bridge, gpu, gpus, nesting, autostart, app_id, description, volumes, created_at`
 
 func scanRecord(row interface{ Scan(...any) error }) (Record, error) {
 	var (
-		r                     Record
-		limits, vols, created string
+		r                           Record
+		limits, vols, gpus, created string
 	)
-	if err := row.Scan(&r.Name, &r.Storage, &r.Template, &limits, &r.Bridge, &r.GPU, &r.Nesting, &r.Autostart,
+	if err := row.Scan(&r.Name, &r.Storage, &r.Template, &limits, &r.Bridge, &r.GPU, &gpus, &r.Nesting, &r.Autostart,
 		&r.AppID, &r.Description, &vols, &created); err != nil {
 		return Record{}, err
 	}
@@ -131,6 +140,9 @@ func scanRecord(row interface{ Scan(...any) error }) (Record, error) {
 	r.Limits = arilxc.Limits(l)
 	if err := json.Unmarshal([]byte(vols), &r.Volumes); err != nil {
 		return Record{}, fmt.Errorf("decode volumes of %s: %w", r.Name, err)
+	}
+	if err := json.Unmarshal([]byte(gpus), &r.GPUs); err != nil {
+		return Record{}, fmt.Errorf("decode gpus of %s: %w", r.Name, err)
 	}
 	var err error
 	if r.CreatedAt, err = db.ParseTime(created); err != nil {

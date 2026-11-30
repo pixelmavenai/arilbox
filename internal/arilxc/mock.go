@@ -29,7 +29,7 @@ const (
 )
 
 // ExecFunc produces the output of Mock.Exec.
-type ExecFunc func(name core.ContainerName, cmd []string) (ExecOutput, error)
+type ExecFunc func(name core.ContainerName, cmd []string, stdin []byte) (ExecOutput, error)
 
 // Mock is an in-memory ContainerBackend for tests. It is safe for concurrent use.
 // The zero value is not usable; create one with NewMock.
@@ -49,6 +49,7 @@ type mockContainer struct {
 	limits    Limits
 	autostart bool
 	mounts    []Mount
+	spec      CreateSpec
 }
 
 var _ ContainerBackend = (*Mock)(nil)
@@ -125,6 +126,16 @@ func (m *Mock) Mounts(name core.ContainerName) []Mount {
 		return slices.Clone(c.mounts)
 	}
 	return nil
+}
+
+// CreatedSpec returns the spec a container was created with (for tests).
+func (m *Mock) CreatedSpec(name core.ContainerName) (CreateSpec, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c, ok := m.containers[name.String()]; ok {
+		return c.spec, true
+	}
+	return CreateSpec{}, false
 }
 
 // begin records the call, checks ctx and injected errors. Caller holds m.mu.
@@ -211,6 +222,7 @@ func (m *Mock) Create(ctx context.Context, spec CreateSpec) error {
 			GPU:       spec.GPU,
 		},
 		limits: spec.Limits, autostart: spec.Autostart, mounts: slices.Clone(spec.Mounts),
+		spec: spec,
 	}
 	return nil
 }
@@ -316,7 +328,7 @@ func (m *Mock) SetAutostart(ctx context.Context, name core.ContainerName, autost
 }
 
 // Exec runs cmd via the configured ExecFunc. The container must be running.
-func (m *Mock) Exec(ctx context.Context, name core.ContainerName, cmd []string) (ExecOutput, error) {
+func (m *Mock) Exec(ctx context.Context, name core.ContainerName, cmd []string, stdin []byte) (ExecOutput, error) {
 	m.mu.Lock()
 	if err := m.begin(ctx, OpExec); err != nil {
 		m.mu.Unlock()
@@ -337,5 +349,5 @@ func (m *Mock) Exec(ctx context.Context, name core.ContainerName, cmd []string) 
 	if f == nil {
 		return ExecOutput{Stdout: []byte{}, Stderr: []byte{}}, nil
 	}
-	return f(name, slices.Clone(cmd))
+	return f(name, slices.Clone(cmd), slices.Clone(stdin))
 }

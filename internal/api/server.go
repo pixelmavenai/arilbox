@@ -25,6 +25,11 @@ type HostReader interface {
 	Stats(ctx context.Context, interval time.Duration) (hostinfo.Stats, error)
 }
 
+// GPUReader lists the host's GPUs.
+type GPUReader interface {
+	GPUs(ctx context.Context) ([]hostinfo.GPU, error)
+}
+
 // ContainerService is what the container endpoints need.
 type ContainerService interface {
 	List(ctx context.Context) ([]containers.Container, error)
@@ -62,6 +67,7 @@ type Options struct {
 	Limiter    *auth.Limiter // nil: a default limiter
 	UI         fs.FS         // built web UI (web.Dist()); nil serves a "not built" page
 	Storage    StorageReader // pool usage; nil: GET /storage is not registered
+	GPUs       GPUReader     // nil: GET /host/gpus lists none
 	Version    string        // platform version reported by GET /host
 	// SSEHeartbeat is the interval of keep-alive comments on event streams
 	// (default 15s).
@@ -79,6 +85,7 @@ type Server struct {
 	limiter      *auth.Limiter
 	ui           fs.FS
 	storage      StorageReader
+	gpus         GPUReader
 	version      string
 	sseHeartbeat time.Duration
 	mux          *http.ServeMux
@@ -97,6 +104,7 @@ func New(opts Options) *Server {
 		limiter:      opts.Limiter,
 		ui:           opts.UI,
 		storage:      opts.Storage,
+		gpus:         opts.GPUs,
 		version:      opts.Version,
 		sseHeartbeat: opts.SSEHeartbeat,
 		mux:          http.NewServeMux(),
@@ -131,6 +139,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/host", s.protected(s.handleHost))
 	s.mux.HandleFunc("GET /api/v1/host/capabilities", s.protected(s.handleCapabilities))
 	s.mux.HandleFunc("GET /api/v1/host/stats", s.protected(s.handleStats))
+	s.mux.HandleFunc("GET /api/v1/host/gpus", s.protected(s.handleGPUs))
 
 	if s.containers != nil {
 		s.mux.HandleFunc("GET /api/v1/containers", s.protected(s.handleContainerList))

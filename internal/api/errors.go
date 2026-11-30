@@ -46,6 +46,7 @@ var errorMapping = []struct {
 	{containers.ErrInvalidRequest, http.StatusBadRequest, "invalid_request"},
 	{arilxc.ErrInvalidLimits, http.StatusBadRequest, "invalid_limits"},
 	{arilxc.ErrInvalidTemplate, http.StatusBadRequest, "invalid_template"},
+	{containers.ErrGPUUnavailable, http.StatusBadRequest, "gpu_unavailable"},
 	{arilxc.ErrNotImplemented, http.StatusBadRequest, "not_implemented"},
 	{storage.ErrNotImplemented, http.StatusBadRequest, "not_implemented"},
 	{storage.ErrPoolNotFound, http.StatusBadRequest, "storage_not_found"},
