@@ -1,0 +1,158 @@
+// Command arilboxd is the Arilbox daemon. It loads the configuration, makes
+// sure a TLS certificate exists, and serves the REST API over HTTPS until it
+// receives SIGINT or SIGTERM.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"syscall"
+	"time"
+
+	"github.com/pixelmavenai/arilbox/internal/api"
+	"github.com/pixelmavenai/arilbox/internal/core"
+	"github.com/pixelmavenai/arilbox/internal/hostinfo"
+	"github.com/pixelmavenai/arilbox/internal/tlsx"
+)
+
+const (
+	defaultConfigPath = "/etc/arilbox/config.toml"
+	shutdownTimeout   = 10 * time.Second
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:], os.Stderr)
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "arilboxd:", err)
+		os.Exit(1)
+	}
+}
+
+// run parses flags, sets up logging and serves until ctx is cancelled.
+func run(ctx context.Context, args []string, stderr io.Writer) error {
+	fs := flag.NewFlagSet("arilboxd", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	configPath := fs.String("config", defaultConfigPath, "path to config.toml")
+	logLevel := fs.String("log-level", "info", "log level: debug, info, warn or error")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(*logLevel)); err != nil {
+		return fmt.Errorf("invalid --log-level %q", *logLevel)
+	}
+	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: level}))
+
+	cfg, err := core.LoadConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	version := buildVersion()
+	log.Info("starting arilboxd", slog.String("version", version), slog.String("config", *configPath))
+
+	created, err := tlsx.EnsureCert(ctx, cfg.Server.TLSCert, cfg.Server.TLSKey, certHosts(cfg.Server.Bind))
+	if err != nil {
+		return fmt.Errorf("tls certificate: %w", err)
+	}
+	if created {
+		log.Info("generated self-signed TLS certificate", slog.String("cert", cfg.Server.TLSCert))
+	}
+	tlsCfg, err := tlsx.ServerConfig(cfg.Server.TLSCert, cfg.Server.TLSKey)
+	if err != nil {
+		return err
+	}
+
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", cfg.Server.Bind)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", cfg.Server.Bind, err)
+	}
+	handler := api.New(api.Options{Logger: log, Host: hostinfo.NewReader(), Version: version})
+	return serve(ctx, log, ln, tlsCfg, handler)
+}
+
+// serve runs an HTTPS server on ln until ctx is cancelled, then shuts down
+// gracefully. It always closes ln.
+func serve(ctx context.Context, log *slog.Logger, ln net.Listener, tlsCfg *tls.Config, h http.Handler) error {
+	srv := &http.Server{
+		Handler:           h,
+		TLSConfig:         tlsCfg,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		// WriteTimeout is left at 0 so SSE job streams (M2) can stay open;
+		// handlers bound their own work with the request context.
+		IdleTimeout: 120 * time.Second,
+		ErrorLog:    slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ServeTLS(ln, "", "") }()
+	log.Info("listening", slog.String("addr", ln.Addr().String()), slog.String("scheme", "https"))
+
+	select {
+	case err := <-errCh:
+		return fmt.Errorf("serve: %w", err)
+	case <-ctx.Done():
+	}
+
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	shutdownErr := srv.Shutdown(shutdownCtx)
+	if err := <-errCh; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve: %w", err)
+	}
+	if shutdownErr != nil {
+		return fmt.Errorf("shutdown: %w", shutdownErr)
+	}
+	log.Info("stopped")
+	return nil
+}
+
+// certHosts returns the names and addresses the self-signed certificate covers:
+// the hostname, localhost, loopback addresses and a specific bind address.
+func certHosts(bind string) []string {
+	var hosts []string
+	if h, err := os.Hostname(); err == nil && h != "" {
+		hosts = append(hosts, h)
+	}
+	hosts = append(hosts, "localhost", "127.0.0.1", "::1")
+	if host, _, err := net.SplitHostPort(bind); err == nil {
+		if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() && !ip.IsLoopback() {
+			hosts = append(hosts, ip.String())
+		}
+	}
+	return hosts
+}
+
+// buildVersion reports the module version stamped by the Go toolchain (a tag,
+// or a pseudo-version with "+dirty" for modified checkouts). For builds
+// without VCS stamping it falls back to the short VCS revision, if any.
+func buildVersion() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	if v := bi.Main.Version; v != "" && v != "(devel)" {
+		return v
+	}
+	for _, s := range bi.Settings {
+		if s.Key == "vcs.revision" && s.Value != "" {
+			return "devel+" + s.Value[:min(12, len(s.Value))]
+		}
+	}
+	return "devel"
+}

@@ -1,0 +1,157 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pixelmavenai/arilbox/internal/api"
+	"github.com/pixelmavenai/arilbox/internal/hostinfo"
+	"github.com/pixelmavenai/arilbox/internal/tlsx"
+)
+
+func TestServeHTTPSAndShutdown(t *testing.T) {
+	dir := t.TempDir()
+	cert, key := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	ctx := context.Background()
+	if _, err := tlsx.EnsureCert(ctx, cert, key, []string{"localhost", "127.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	tlsCfg, err := tlsx.ServerConfig(cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var logs bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logs, nil))
+	h := api.New(api.Options{Logger: log, Host: hostinfo.NewReader(), Version: "test"})
+
+	srvCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- serve(srvCtx, log, ln, tlsCfg, h) }()
+	// stop cancels the server and waits for serve to return (bounded by
+	// shutdownTimeout inside serve). Safe to call more than once.
+	stop := sync.OnceValue(func() error {
+		cancel()
+		return <-done
+	})
+	t.Cleanup(func() { _ = stop() })
+
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // self-signed test cert
+		},
+	}
+	base := "https://" + ln.Addr().String()
+
+	resp, err := client.Get(base + "/api/v1/host")
+	if err != nil {
+		t.Fatalf("GET /host: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, body %s", resp.StatusCode, body)
+	}
+	if resp.TLS == nil || resp.TLS.Version < tls.VersionTLS12 {
+		t.Fatalf("connection not TLS 1.2+: %+v", resp.TLS)
+	}
+	var host map[string]any
+	if err := json.Unmarshal(body, &host); err != nil {
+		t.Fatal(err)
+	}
+	if host["platform_version"] != "test" || host["hostname"] == "" {
+		t.Errorf("unexpected /host body: %s", body)
+	}
+
+	// Plain HTTP must not be served.
+	plain := &http.Client{Timeout: 5 * time.Second}
+	if resp, err := plain.Get("http://" + ln.Addr().String() + "/api/v1/health"); err == nil {
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			t.Error("plain HTTP request succeeded")
+		}
+	}
+
+	// TLS 1.1 clients are rejected.
+	old := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MaxVersion: tls.VersionTLS11}, // testing rejection
+	}}
+	if resp, err := old.Get(base + "/api/v1/health"); err == nil {
+		_ = resp.Body.Close()
+		t.Error("TLS 1.1 handshake succeeded")
+	}
+
+	if err := stop(); err != nil {
+		t.Fatalf("serve returned %v after cancel, want nil", err)
+	}
+	if !strings.Contains(logs.String(), `"msg":"stopped"`) {
+		t.Errorf("missing shutdown log; logs:\n%s", logs.String())
+	}
+}
+
+func TestRunFlagAndConfigErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"bad log level", []string{"--log-level", "loud"}, "invalid --log-level"},
+		{"missing config", []string{"--config", filepath.Join(t.TempDir(), "nope.toml")}, "read config"},
+		{"unknown flag", []string{"--nope"}, "flag provided but not defined"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			err := run(context.Background(), tt.args, &stderr)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("run error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestCertHosts(t *testing.T) {
+	tests := []struct {
+		bind    string
+		extra   string
+		noExtra bool
+	}{
+		{bind: "0.0.0.0:8443", noExtra: true},
+		{bind: "127.0.0.1:8443", noExtra: true},
+		{bind: "192.168.1.10:8443", extra: "192.168.1.10"},
+		{bind: "[2001:db8::1]:8443", extra: "2001:db8::1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.bind, func(t *testing.T) {
+			got := certHosts(tt.bind)
+			for _, want := range []string{"localhost", "127.0.0.1", "::1"} {
+				if !slices.Contains(got, want) {
+					t.Errorf("certHosts(%q) = %v, missing %q", tt.bind, got, want)
+				}
+			}
+			if tt.noExtra && slices.Contains(got, "0.0.0.0") {
+				t.Errorf("unspecified address included: %v", got)
+			}
+			if tt.extra != "" && !slices.Contains(got, tt.extra) {
+				t.Errorf("certHosts(%q) = %v, missing %q", tt.bind, got, tt.extra)
+			}
+		})
+	}
+}
