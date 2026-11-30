@@ -29,6 +29,7 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/db"
 	"github.com/pixelmavenai/arilbox/internal/execx"
+	"github.com/pixelmavenai/arilbox/internal/hostinfo"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
 	"github.com/pixelmavenai/arilbox/internal/netx"
 	"github.com/pixelmavenai/arilbox/internal/storage"
@@ -122,6 +123,10 @@ func setup(t *testing.T) *env {
 		PrepareRootfs: func(n core.ContainerName) error {
 			return os.MkdirAll(backend.RootfsPath(n), 0o755)
 		},
+		GPUAvailable: func(ctx context.Context) bool {
+			c, err := hostinfo.NewReader().Capabilities(ctx)
+			return err == nil && c.NVIDIA
+		},
 		Logger: log,
 	})
 	return &env{backend: backend, storage: st, runner: runner, svc: svc, net: nm, run: run, logDir: logDir}
@@ -186,7 +191,7 @@ func execOK(t *testing.T, b *lxcgo.Backend, name core.ContainerName, cmd ...stri
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := b.Exec(ctx, name, cmd)
+	out, err := b.Exec(ctx, name, cmd, nil)
 	if err != nil {
 		t.Fatalf("exec %v: %v", cmd, err)
 	}
@@ -419,7 +424,7 @@ func checkConsole(t *testing.T, b *lxcgo.Backend, name core.ContainerName) {
 	// On failure: which processes run in the container and what their stdio is.
 	cr.diag = func() string {
 		const script = `for p in /proc/[0-9]*; do printf '%s %s\n' "${p#/proc/}" "$(tr '\0' ' ' < $p/cmdline 2>/dev/null)"; ls -l $p/fd/0 $p/fd/1 2>/dev/null | sed 's/^/    /'; done; ls -la /dev/pts /dev/ptmx`
-		out, err := b.Exec(context.Background(), name, []string{"/bin/sh", "-c", script})
+		out, err := b.Exec(context.Background(), name, []string{"/bin/sh", "-c", script}, nil)
 		return fmt.Sprintf("exec err=%v exit=%d\n%s%s", err, out.ExitCode, out.Stdout, out.Stderr)
 	}
 	write := func(s string) {

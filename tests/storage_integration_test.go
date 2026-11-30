@@ -90,7 +90,7 @@ func TestSnapshotRestoreVolumesQuota(t *testing.T) {
 	}
 
 	// Disk quota: 1 GiB on the rootfs. Random data does not compress.
-	out, err := e.backend.Exec(ctx, name, []string{"dd", "if=/dev/urandom", "of=/root/big", "bs=1M", "count=1300"})
+	out, err := e.backend.Exec(ctx, name, []string{"dd", "if=/dev/urandom", "of=/root/big", "bs=1M", "count=1300"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
