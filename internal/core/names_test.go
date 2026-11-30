@@ -87,3 +87,16 @@ func TestParseSnapshotName(t *testing.T) {
 		})
 	}
 }
+
+func TestParseUsername(t *testing.T) {
+	for _, ok := range []string{"a", "admin", "ops_team-1", "a" + strings.Repeat("b", 31)} {
+		if u, err := ParseUsername(ok); err != nil || u.String() != ok {
+			t.Errorf("ParseUsername(%q) = %q, %v", ok, u, err)
+		}
+	}
+	for _, bad := range []string{"", "Admin", "1admin", "_a", "a b", "a@b", "a" + strings.Repeat("b", 32), "ädmin"} {
+		if _, err := ParseUsername(bad); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("ParseUsername(%q) error = %v, want ErrInvalidName", bad, err)
+		}
+	}
+}

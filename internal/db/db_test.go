@@ -16,7 +16,7 @@ func TestOpenMemoryMigrates(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	for _, table := range []string{"jobs", "job_events", "containers", "schema_migrations"} {
+	for _, table := range []string{"jobs", "job_events", "containers", "users", "sessions", "audit_log", "schema_migrations"} {
 		var n int
 		err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n)
 		if err != nil || n != 1 {
@@ -45,7 +45,7 @@ func TestOpenFileIsIdempotentAndWAL(t *testing.T) {
 		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&versions); err != nil {
 			t.Fatal(err)
 		}
-		if want := 1; versions != want {
+		if want := 2; versions != want {
 			t.Errorf("open #%d: %d migrations recorded, want %d", i+1, versions, want)
 		}
 		_ = conn.Close()
@@ -103,6 +103,24 @@ func TestOpenRestrictsFileModes(t *testing.T) {
 		}
 		if got := st.Mode().Perm(); got != 0o600 {
 			t.Errorf("%s mode = %v, want 0600", filepath.Base(p), got)
+		}
+	}
+}
+
+func TestTimeFormatSortsAsText(t *testing.T) {
+	base := time.Date(2026, 11, 30, 8, 0, 5, 0, time.UTC)
+	times := []time.Time{base, base.Add(500 * time.Millisecond), base.Add(time.Second), base.Add(1)}
+	for i := range times {
+		for j := range times {
+			a, b := FormatTime(times[i]), FormatTime(times[j])
+			if (a < b) != times[i].Before(times[j]) {
+				t.Errorf("text order of %s and %s does not match time order", a, b)
+			}
+		}
+	}
+	for _, s := range []string{FormatTime(base.Add(500 * time.Millisecond)), "2026-11-30T08:00:05.5Z", "2026-11-30T08:00:05Z"} {
+		if _, err := ParseTime(s); err != nil {
+			t.Errorf("ParseTime(%q): %v", s, err)
 		}
 	}
 }

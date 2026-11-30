@@ -24,15 +24,18 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-// TimeFormat is how timestamps are stored: RFC 3339 with nanoseconds, UTC.
-const TimeFormat = time.RFC3339Nano
+// TimeFormat is how timestamps are stored: RFC 3339 UTC with exactly nine
+// fractional digits. The fixed width makes text comparison and ORDER BY match
+// time order (time.RFC3339Nano trims trailing zeros, which breaks that).
+const TimeFormat = "2006-01-02T15:04:05.000000000Z"
 
 // FormatTime converts t to the stored text form.
 func FormatTime(t time.Time) string { return t.UTC().Format(TimeFormat) }
 
-// ParseTime parses a stored timestamp.
+// ParseTime parses a stored timestamp. Older rows written with
+// time.RFC3339Nano are accepted too.
 func ParseTime(s string) (time.Time, error) {
-	t, err := time.Parse(TimeFormat, s)
+	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("parse stored time %q: %w", s, err)
 	}

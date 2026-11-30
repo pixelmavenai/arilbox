@@ -61,3 +61,23 @@ func (n SnapshotName) String() string { return n.s }
 
 // IsZero reports whether n is the zero (invalid) value.
 func (n SnapshotName) IsZero() bool { return n.s == "" }
+
+var usernameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// Username is a validated user name. The zero value is invalid; obtain one
+// with ParseUsername.
+type Username struct{ s string }
+
+// ParseUsername validates s against ^[a-z][a-z0-9_-]{0,31}$ (SPEC §12).
+func ParseUsername(s string) (Username, error) {
+	if !usernameRe.MatchString(s) {
+		return Username{}, fmt.Errorf("%w: username must be 1-32 characters: a-z first, then a-z, 0-9, _ or -", ErrInvalidName)
+	}
+	return Username{s: s}, nil
+}
+
+// String returns the name as a plain string.
+func (u Username) String() string { return u.s }
+
+// IsZero reports whether u is the zero (invalid) value.
+func (u Username) IsZero() bool { return u.s == "" }
