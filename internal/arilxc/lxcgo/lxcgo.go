@@ -283,7 +283,7 @@ func (b *Backend) Create(ctx context.Context, spec arilxc.CreateSpec) (err error
 	if err := c.Create(lxc.TemplateOptions{
 		Template: "download",
 		Distro:   tpl.Distro,
-		Release:  tpl.Release,
+		Release:  tpl.ImageRelease(),
 		Arch:     arch,
 		Backend:  lxc.Directory,
 	}); err != nil {

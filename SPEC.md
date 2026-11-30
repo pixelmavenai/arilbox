@@ -219,7 +219,8 @@ Limits can be changed on running containers where the kernel allows it.
 ### 5.5 Templates
 
 - Source: `lxc-create -t download` (images.linuxcontainers.org) for `debian/13`, `ubuntu/24.04`,
-  `almalinux/10`, `alpine/edge`.
+  `almalinux/10`, `alpine/edge`. The API names releases by version; the image server lists Debian
+  and Ubuntu by codename, so `debian/13` is fetched as `trixie` and `ubuntu/24.04` as `noble`.
 - Downloaded images are cached by LXC.
 - Platform-built template `app-runner-debian13` (Debian 13 + Podman + nesting enabled) is used by the
   app catalog. Built with `distrobuilder` from `packaging/templates/app-runner.yaml`.

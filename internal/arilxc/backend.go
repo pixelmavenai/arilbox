@@ -91,6 +91,19 @@ type Template struct {
 // String returns "distro/release".
 func (t Template) String() string { return t.Distro + "/" + t.Release }
 
+// ImageRelease returns the release name the LXC image server
+// (images.linuxcontainers.org, used by the "download" template) knows the
+// release by: Debian and Ubuntu are listed by codename, not version.
+func (t Template) ImageRelease() string {
+	switch t {
+	case Template{Distro: "debian", Release: "13"}:
+		return "trixie"
+	case Template{Distro: "ubuntu", Release: "24.04"}:
+		return "noble"
+	}
+	return t.Release
+}
+
 // Network describes how a container attaches to the host network.
 type Network struct {
 	Bridge string
