@@ -1,0 +1,125 @@
+// Package arilxc defines the ContainerBackend interface, its types and errors,
+// and an in-memory Mock for tests. It is pure Go; the go-lxc implementation
+// lives in the lxcgo subpackage (SPEC §5.1).
+package arilxc
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/pixelmavenai/arilbox/internal/core"
+)
+
+// ContainerBackend manages system containers. All container operations in the
+// daemon go through this interface. Implementations must be safe for
+// concurrent use across different containers; callers serialize operations on
+// the same container (SPEC §8).
+type ContainerBackend interface {
+	List(ctx context.Context) ([]ContainerInfo, error)
+	Info(ctx context.Context, name core.ContainerName) (ContainerInfo, error)
+	Create(ctx context.Context, spec CreateSpec) error
+	Start(ctx context.Context, name core.ContainerName) error
+	Stop(ctx context.Context, name core.ContainerName, timeout time.Duration) error
+	Kill(ctx context.Context, name core.ContainerName) error
+	Destroy(ctx context.Context, name core.ContainerName) error
+	SetLimits(ctx context.Context, name core.ContainerName, limits Limits) error
+	Snapshot(ctx context.Context, name core.ContainerName, snap core.SnapshotName) error
+	Restore(ctx context.Context, name core.ContainerName, snap core.SnapshotName) error
+	DeleteSnapshot(ctx context.Context, name core.ContainerName, snap core.SnapshotName) error
+	ListSnapshots(ctx context.Context, name core.ContainerName) ([]SnapshotInfo, error)
+	Exec(ctx context.Context, name core.ContainerName, cmd []string) (ExecOutput, error)
+}
+
+// Errors returned by ContainerBackend implementations. Wrap them with %w.
+var (
+	// ErrNotFound means the container does not exist.
+	ErrNotFound = errors.New("container not found")
+	// ErrExists means a container with that name already exists.
+	ErrExists = errors.New("container already exists")
+	// ErrWrongState means the operation is not allowed in the container's current state.
+	ErrWrongState = errors.New("container in wrong state")
+	// ErrSnapshotNotFound means the snapshot does not exist.
+	ErrSnapshotNotFound = errors.New("snapshot not found")
+	// ErrSnapshotExists means a snapshot with that name already exists.
+	ErrSnapshotExists = errors.New("snapshot already exists")
+)
+
+// State is the lifecycle state of a container.
+type State string
+
+// Container states (SPEC §5.1).
+const (
+	StateStopped  State = "stopped"
+	StateStarting State = "starting"
+	StateRunning  State = "running"
+	StateStopping State = "stopping"
+	StateFrozen   State = "frozen"
+	StateError    State = "error"
+)
+
+// ContainerInfo describes a container as reported by the backend.
+type ContainerInfo struct {
+	Name        string    `json:"name"`
+	State       State     `json:"state"`
+	IPv4        []string  `json:"ipv4"`
+	IPv6        []string  `json:"ipv6"`
+	PID         int       `json:"pid"`
+	CPUUsageNs  uint64    `json:"cpu_usage_ns"`
+	MemoryBytes uint64    `json:"memory_bytes"`
+	CreatedAt   time.Time `json:"created_at"`
+	Template    string    `json:"template"`
+	GPU         bool      `json:"gpu"`
+	AppID       string    `json:"app_id,omitempty"`
+}
+
+// Template selects the distribution image a container is created from.
+type Template struct {
+	Distro  string
+	Release string
+}
+
+// String returns "distro/release".
+func (t Template) String() string { return t.Distro + "/" + t.Release }
+
+// Network describes how a container attaches to the host network.
+type Network struct {
+	Bridge string
+	Mode   string // "dhcp" in v1
+}
+
+// Limits are the resource limits of a container (SPEC §5.4). Zero means
+// "unlimited" except where noted.
+type Limits struct {
+	Cores    int // CPU cores, enforced via cpu.max
+	MemoryMB int // memory.max
+	SwapMB   int // memory.swap.max (0 = no swap)
+	DiskGB   int // ZFS refquota; not enforced on dir pools
+	PidsMax  int // pids.max; 0 means the default (4096)
+}
+
+// CreateSpec is a validated request to create a container. Volumes are handled
+// by the storage layer, not the container backend.
+type CreateSpec struct {
+	Name      core.ContainerName
+	Template  Template
+	Storage   string
+	Limits    Limits
+	Network   Network
+	GPU       bool
+	Nesting   bool
+	Autostart bool
+}
+
+// SnapshotInfo describes a container snapshot.
+type SnapshotInfo struct {
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ExecOutput is the result of running a command inside a container.
+type ExecOutput struct {
+	Stdout   []byte
+	Stderr   []byte
+	ExitCode int
+}
