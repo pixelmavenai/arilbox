@@ -51,7 +51,7 @@
 <h1>{t('dashboard.title')}</h1>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-<div class="grid">
+<div class="grid cards">
   {#if host}
     <section class="card">
       <h2>{t('dashboard.host')}</h2>
@@ -137,6 +137,10 @@
 </section>
 
 <style>
+  /* Wider cards than the default grid, so kernel and version strings fit. */
+  .cards {
+    grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+  }
   meter {
     inline-size: 100%;
     margin-block-start: 0.75rem;
