@@ -32,6 +32,8 @@ arilbox/
 ├── internal/
 │   ├── core/                   # shared types, errors, validators (names, sizes), config
 │   ├── execx/                  # the ONLY place external programs are run
+│   ├── hostinfo/               # static host facts from /proc and /etc
+│   ├── tlsx/                   # self-signed cert generation, TLS server config
 │   ├── arilxc/                 # ContainerBackend interface, types, Mock (pure Go)
 │   │   └── lxcgo/              # LxcGo implementation via go-lxc (the only cgo code)
 │   ├── vm/                     # VmBackend interface (stub in v1; Cloud Hypervisor later)
