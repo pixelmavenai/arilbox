@@ -100,3 +100,32 @@ func TestParseUsername(t *testing.T) {
 		}
 	}
 }
+
+func TestParseVolumeName(t *testing.T) {
+	for _, ok := range []string{"a", "data", "db-1", "a" + strings.Repeat("b", 31)} {
+		if _, err := ParseVolumeName(ok); err != nil {
+			t.Errorf("ParseVolumeName(%q): %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "Data", "1a", "a_b", "a-", "a" + strings.Repeat("b", 32), "a/b"} {
+		if _, err := ParseVolumeName(bad); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("ParseVolumeName(%q) = %v, want ErrInvalidName", bad, err)
+		}
+	}
+}
+
+func TestParseMountPath(t *testing.T) {
+	for _, ok := range []string{"/srv/data", "/var/lib/postgresql", "/data", "/opt/app-1/v2.0", "/devices", "/runner"} {
+		if p, err := ParseMountPath(ok); err != nil || p.String() != ok {
+			t.Errorf("ParseMountPath(%q) = %q, %v", ok, p, err)
+		}
+	}
+	for _, bad := range []string{
+		"", "/", "srv", "/srv/", "//srv", "/srv//x", "/srv/../etc", "/srv/./x", "/a b", "/a\nb", "/a,b",
+		"/proc", "/proc/x", "/sys/fs", "/dev", "/dev/shm", "/run", "/run/x", "/" + strings.Repeat("a", 255),
+	} {
+		if _, err := ParseMountPath(bad); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("ParseMountPath(%q) = %v, want ErrInvalidName", bad, err)
+		}
+	}
+}

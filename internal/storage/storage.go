@@ -1,7 +1,5 @@
-// Package storage manages storage pools and the per-container root
-// filesystem datasets (SPEC §6). In M2 it prepares pool roots and creates and
-// destroys container datasets on ZFS pools. Volumes, quotas and snapshots
-// come in M4.
+// Package storage manages storage pools (SPEC §6): per-container root
+// filesystem datasets, data volumes, quotas and snapshots on ZFS pools.
 package storage
 
 import (
@@ -10,8 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/execx"
@@ -37,15 +39,28 @@ const (
 // Manager operates on the configured pools. All dataset names it touches are
 // built from a configured pool dataset plus validated container names.
 type Manager struct {
-	run   execx.Runner
-	pools map[string]core.StorageConfig
+	run        execx.Runner
+	pools      map[string]core.StorageConfig
+	volumesDir string // host directory below which volumes are mounted
+}
+
+// Option configures a Manager.
+type Option func(*Manager)
+
+// WithVolumesDir sets the host directory below which volumes are mounted
+// (<data_dir>/volumes). Without it, volumes cannot be created.
+func WithVolumesDir(dir string) Option {
+	return func(m *Manager) { m.volumesDir = filepath.Clean(dir) }
 }
 
 // New returns a Manager for pools.
-func New(run execx.Runner, pools []core.StorageConfig) *Manager {
+func New(run execx.Runner, pools []core.StorageConfig, opts ...Option) *Manager {
 	m := &Manager{run: run, pools: make(map[string]core.StorageConfig, len(pools))}
 	for _, p := range pools {
 		m.pools[p.Name] = p
+	}
+	for _, o := range opts {
+		o(m)
 	}
 	return m
 }
@@ -122,7 +137,8 @@ func (m *Manager) exists(ctx context.Context, ds string) (bool, error) {
 }
 
 // EnsureRoots prepares every pool: dir pools get their directory; ZFS pools
-// get their root dataset and <root>/containers (canmount=off) if missing.
+// get their root dataset, <root>/containers and <root>/volumes (both
+// canmount=off) if missing.
 // It never creates or imports a zpool.
 func (m *Manager) EnsureRoots(ctx context.Context) error {
 	for _, p := range m.pools {
@@ -143,7 +159,7 @@ func (m *Manager) EnsureRoots(ctx context.Context) error {
 			for _, step := range []struct {
 				ds    string
 				props []string
-			}{{p.Dataset, nil}, {ContainersRoot(p), []string{"canmount=off"}}} {
+			}{{p.Dataset, nil}, {ContainersRoot(p), []string{"canmount=off"}}, {VolumesRoot(p), []string{"canmount=off"}}} {
 				ok, err := m.exists(ctx, step.ds)
 				if err != nil {
 					return fmt.Errorf("pool %s: %w", p.Name, err)
@@ -222,4 +238,49 @@ func (m *Manager) ContainerFSExists(ctx context.Context, poolName string, name c
 		return false, err
 	}
 	return m.exists(ctx, ContainerDataset(m.pools[poolName], name))
+}
+
+// PoolUsage is the space used and available in a pool.
+type PoolUsage struct {
+	Name           string `json:"name"`
+	Type           string `json:"type"`
+	UsedBytes      uint64 `json:"used_bytes"`
+	AvailableBytes uint64 `json:"available_bytes"`
+}
+
+// Usage reports every pool's space, sorted by name. A dir pool reports its
+// filesystem.
+func (m *Manager) Usage(ctx context.Context) ([]PoolUsage, error) {
+	names := make([]string, 0, len(m.pools))
+	for n := range m.pools {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	out := make([]PoolUsage, 0, len(names))
+	for _, n := range names {
+		p := m.pools[n]
+		u := PoolUsage{Name: p.Name, Type: string(p.Type)}
+		switch p.Type {
+		case core.StorageZFS:
+			rows, err := m.list(ctx, execx.Spec{Program: execx.Zfs, Args: []string{"list", "-H", "-p", "-o", "used,avail", "--", p.Dataset}})
+			if err != nil {
+				return nil, err
+			}
+			if len(rows) != 1 || len(rows[0]) != 2 {
+				return nil, fmt.Errorf("zfs list %s: unexpected output", p.Dataset)
+			}
+			u.UsedBytes, _ = strconv.ParseUint(rows[0][0], 10, 64)
+			u.AvailableBytes, _ = strconv.ParseUint(rows[0][1], 10, 64)
+		case core.StorageDir:
+			var st unix.Statfs_t
+			if err := unix.Statfs(p.Path, &st); err != nil {
+				return nil, fmt.Errorf("pool %s: %w", p.Name, err)
+			}
+			bs := uint64(st.Bsize)
+			u.UsedBytes = (st.Blocks - st.Bfree) * bs
+			u.AvailableBytes = st.Bavail * bs
+		}
+		out = append(out, u)
+	}
+	return out, nil
 }
