@@ -72,7 +72,7 @@ arilbox/
 
 ## Current status
 
-- **Milestone:** M4 — Storage & snapshots (see `SPEC.md` §19 for scope and acceptance criteria).
+- **Milestone:** M5 — GPU + catalog (see `SPEC.md` §19 for scope and acceptance criteria).
 - Work milestone by milestone. Do not start features from a later milestone unless asked.
 - When a milestone's acceptance criteria pass, update this line.
 
