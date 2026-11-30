@@ -413,7 +413,9 @@ Console (`GET /containers/{name}/console`):
 - A login shell as root inside the container (the `lxc-attach` way, not the container's tty, so
   no root password is needed): `bash -l` if present, else `sh -l`, started through `setsid -c` so
   the pty is its controlling terminal (Ctrl-C, job control). Environment: `PATH`,
-  `TERM=xterm-256color`, `HOME=/root`, `LANG=C.UTF-8` only.
+  `TERM=xterm-256color`, `HOME=/root`, `LANG=C.UTF-8` only. The pty is allocated in the
+  container's own devpts (`/proc/<init>/root/dev/pts/ptmx`, opened with `RESOLVE_IN_ROOT` and
+  checked to be a devpts ptmx): AppArmor revokes a host pty passed into the container.
 - Needs a session; the container must be managed and running (`404` / `409` as JSON before the
   upgrade). The handshake's `Origin` must match `Host` (`403` otherwise), because a WebSocket
   cannot carry the CSRF header. Each session is audited as `container.console`.

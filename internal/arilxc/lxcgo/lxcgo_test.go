@@ -222,3 +222,38 @@ func TestConsoleCloseInterruptsRead(t *testing.T) {
 		t.Fatal("Close did not interrupt Read")
 	}
 }
+
+func TestOpenPTYInRejectsEscapesAndNonDevpts(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "dev", "pts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// An absolute symlink must resolve inside root, not to the host's /dev/ptmx.
+	if err := os.Symlink("/dev/ptmx", filepath.Join(root, "dev", "pts", "ptmx")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := openPTYIn(root); err == nil {
+		t.Error("symlink to /dev/ptmx was followed out of the root")
+	}
+	if err := os.Remove(filepath.Join(root, "dev", "pts", "ptmx")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "dev", "pts", "ptmx"), nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := openPTYIn(root); err == nil || !strings.Contains(err.Error(), "not a devpts ptmx") {
+		t.Errorf("regular file accepted as ptmx: %v", err)
+	}
+	// The host's /dev/ptmx is 5:2 but on devtmpfs, not devpts.
+	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Skipf("cannot open /dev/ptmx: %v", err)
+	}
+	defer func() { _ = unix.Close(fd) }()
+	if err := checkPtmx(fd); err == nil {
+		t.Error("devtmpfs /dev/ptmx accepted as a devpts ptmx")
+	}
+	if _, _, err := openContainerPTY(0); err == nil {
+		t.Error("init pid 0 accepted")
+	}
+}

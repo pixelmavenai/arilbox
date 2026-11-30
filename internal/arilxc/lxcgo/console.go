@@ -49,7 +49,11 @@ func (b *Backend) Console(ctx context.Context, name core.ContainerName, size ari
 	if mapState(c.State()) != arilxc.StateRunning {
 		return nil, fmt.Errorf("%w: %s is not running", arilxc.ErrWrongState, name)
 	}
-	master, slave, err := openPTY()
+	// The pty must come from the container's own devpts instance: AppArmor
+	// re-checks inherited fds when the shell starts under the container's
+	// profile, and a host /dev/pts device would be revoked (the shell then
+	// has no terminal and the session ends at once). lxc-attach does the same.
+	master, slave, err := openContainerPTY(c.InitPid())
 	if err != nil {
 		return nil, fmt.Errorf("console %s: %w", name, err)
 	}
@@ -138,15 +142,72 @@ func (c *console) Close() error {
 	return nil
 }
 
-// openPTY allocates a pseudo-terminal pair. TIOCGPTPEER opens the slave
-// through the master, so no /dev/pts path is looked up. The master is
-// non-blocking so the Go poller manages it and Close interrupts a pending
-// Read; the slave (the shell's stdio) stays blocking.
+// openPTY allocates a pseudo-terminal pair on the host's /dev/ptmx (used by
+// tests; containers use openContainerPTY).
 func openPTY() (master, slave *os.File, err error) {
 	mfd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open /dev/ptmx: %w", err)
 	}
+	return ptyFromMaster(mfd)
+}
+
+// openContainerPTY allocates a pty in the devpts instance of the container
+// whose init process is initPid, by opening dev/pts/ptmx inside its root.
+// The container controls that tree, so the path is resolved with
+// RESOLVE_IN_ROOT (symlinks cannot leave the container's root, no magic
+// links) and the result must be devpts's ptmx device (char 5:2 on a devpts
+// filesystem) before it is used.
+func openContainerPTY(initPid int) (master, slave *os.File, err error) {
+	if initPid <= 0 {
+		return nil, nil, errors.New("container has no init process")
+	}
+	return openPTYIn(fmt.Sprintf("/proc/%d/root", initPid))
+}
+
+// openPTYIn opens dev/pts/ptmx below rootDir (see openContainerPTY).
+func openPTYIn(rootDir string) (master, slave *os.File, err error) {
+	root, err := unix.Open(rootDir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open container root: %w", err)
+	}
+	defer func() { _ = unix.Close(root) }()
+	mfd, err := unix.Openat2(root, "dev/pts/ptmx", &unix.OpenHow{
+		Flags:   unix.O_RDWR | unix.O_NOCTTY | unix.O_CLOEXEC | unix.O_NONBLOCK,
+		Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("open container /dev/pts/ptmx: %w", err)
+	}
+	if err := checkPtmx(mfd); err != nil {
+		_ = unix.Close(mfd)
+		return nil, nil, err
+	}
+	return ptyFromMaster(mfd)
+}
+
+// checkPtmx verifies fd is the ptmx node of a devpts filesystem.
+func checkPtmx(fd int) error {
+	var sfs unix.Statfs_t
+	if err := unix.Fstatfs(fd, &sfs); err != nil {
+		return fmt.Errorf("stat ptmx filesystem: %w", err)
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return fmt.Errorf("stat ptmx: %w", err)
+	}
+	if sfs.Type != unix.DEVPTS_SUPER_MAGIC || st.Mode&unix.S_IFMT != unix.S_IFCHR ||
+		unix.Major(st.Rdev) != 5 || unix.Minor(st.Rdev) != 2 {
+		return errors.New("container /dev/pts/ptmx is not a devpts ptmx device")
+	}
+	return nil
+}
+
+// ptyFromMaster unlocks the pty and opens its slave through the master
+// (TIOCGPTPEER), so no /dev/pts path is looked up. The master stays
+// non-blocking so the Go poller manages it and Close interrupts a pending
+// Read; the slave (the shell's stdio) is blocking. mfd is consumed.
+func ptyFromMaster(mfd int) (master, slave *os.File, err error) {
 	if err := unix.IoctlSetPointerInt(mfd, unix.TIOCSPTLCK, 0); err != nil {
 		_ = unix.Close(mfd)
 		return nil, nil, fmt.Errorf("unlock pty: %w", err)
