@@ -246,8 +246,11 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error)
 			RunFn: func(ctx context.Context, jc *jobs.Ctx) error {
 				return s.o.Storage.CreateContainerFS(ctx, pool, name, s.o.RootfsPath(name))
 			},
+			// Tears down everything, including a half-created LXC definition
+			// left by a failed create_rootfs: the dataset must go first, since
+			// LXC cannot remove a rootfs that is still a mountpoint.
 			CompensateFn: func(ctx context.Context, jc *jobs.Ctx) error {
-				return s.o.Storage.DestroyContainerFS(ctx, pool, name)
+				return s.destroyAll(ctx, jc, name, pool)
 			},
 		},
 		jobs.StepFunc{
@@ -262,9 +265,6 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error)
 					return err
 				}
 				return nil
-			},
-			CompensateFn: func(ctx context.Context, jc *jobs.Ctx) error {
-				return s.destroyAll(ctx, jc, name, pool)
 			},
 		},
 		jobs.StepFunc{

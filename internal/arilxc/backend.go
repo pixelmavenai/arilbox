@@ -18,6 +18,9 @@ import (
 type ContainerBackend interface {
 	List(ctx context.Context) ([]ContainerInfo, error)
 	Info(ctx context.Context, name core.ContainerName) (ContainerInfo, error)
+	// Create defines the container and fills its rootfs from the template.
+	// On failure a partial definition may remain; the caller removes it
+	// (storage first, then Destroy).
 	Create(ctx context.Context, spec CreateSpec) error
 	Start(ctx context.Context, name core.ContainerName) error
 	Stop(ctx context.Context, name core.ContainerName, timeout time.Duration) error

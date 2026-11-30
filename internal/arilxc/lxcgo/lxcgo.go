@@ -266,6 +266,10 @@ func (b *Backend) Create(ctx context.Context, spec arilxc.CreateSpec) (err error
 		return fmt.Errorf("create %s: root filesystem directory %s not prepared", spec.Name, b.RootfsPath(spec.Name))
 	}
 
+	// liblxc pre-loads /etc/lxc/default.conf into every new handle. Clear it:
+	// list keys such as lxc.idmap would otherwise be appended twice, and
+	// duplicate idmap ranges make the user namespace setup fail.
+	c.ClearConfig()
 	for _, it := range items {
 		if err := c.SetConfigItem(it.Key, it.Value); err != nil {
 			return fmt.Errorf("create %s: set %s: %w", spec.Name, it.Key, err)
@@ -275,11 +279,6 @@ func (b *Backend) Create(ctx context.Context, spec arilxc.CreateSpec) (err error
 		return err
 	}
 
-	defer func() {
-		if err != nil {
-			b.cleanupFailedCreate(spec.Name)
-		}
-	}()
 	b.log.InfoContext(ctx, "creating container", slog.String("name", spec.Name.String()), slog.String("template", tpl.String()))
 	if err := c.Create(lxc.TemplateOptions{
 		Template: "download",
@@ -315,21 +314,6 @@ func (b *Backend) verifyConfig(ctx context.Context, name core.ContainerName) err
 		}
 	}
 	return nil
-}
-
-// cleanupFailedCreate destroys a half-created container. It uses a fresh
-// handle and ignores "not defined".
-func (b *Backend) cleanupFailedCreate(name core.ContainerName) {
-	c, err := lxc.NewContainer(name.String(), b.lxcPath)
-	if err != nil {
-		return
-	}
-	defer release(c)
-	if c.Defined() {
-		if err := c.Destroy(); err != nil {
-			b.log.Warn("cleanup after failed create", slog.String("name", name.String()), slog.String("error", err.Error()))
-		}
-	}
 }
 
 // Start starts a stopped container, waits for RUNNING and then for an IPv4
