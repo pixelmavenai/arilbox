@@ -224,7 +224,8 @@ func (m *Mock) Start(ctx context.Context, name core.ContainerName) error {
 	return nil
 }
 
-// Stop moves a running container to stopped. The timeout is ignored.
+// Stop moves a running container to stopped; stopping a stopped container
+// succeeds. The timeout is ignored.
 func (m *Mock) Stop(ctx context.Context, name core.ContainerName, _ time.Duration) error {
 	return m.stop(ctx, OpStop, name)
 }
@@ -244,8 +245,8 @@ func (m *Mock) stop(ctx context.Context, op Op, name core.ContainerName) error {
 	if err != nil {
 		return err
 	}
-	if c.info.State != StateRunning && c.info.State != StateFrozen {
-		return wrongState(name, op, c.info.State)
+	if c.info.State == StateStopped {
+		return nil // idempotent, like the real backend
 	}
 	c.info.State = StateStopped
 	c.info.PID = 0

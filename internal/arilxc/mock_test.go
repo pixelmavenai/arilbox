@@ -85,8 +85,8 @@ func TestMockLifecycle(t *testing.T) {
 	if err := m.Stop(ctx, name, time.Second); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	if err := m.Stop(ctx, name, time.Second); !errors.Is(err, arilxc.ErrWrongState) {
-		t.Errorf("Stop stopped error = %v, want ErrWrongState", err)
+	if err := m.Stop(ctx, name, time.Second); err != nil {
+		t.Errorf("Stop of stopped container = %v, want nil (idempotent)", err)
 	}
 	if _, err := m.Exec(ctx, name, []string{"true"}); !errors.Is(err, arilxc.ErrWrongState) {
 		t.Errorf("Exec stopped error = %v, want ErrWrongState", err)

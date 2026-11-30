@@ -6,6 +6,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
+	github.com/lxc/go-lxc v0.0.0-20260316180011-3af4ce000ed7
 	modernc.org/sqlite v1.63.0
 )
 
