@@ -1,0 +1,87 @@
+package db
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestOpenMemoryMigrates(t *testing.T) {
+	ctx := context.Background()
+	conn, err := OpenMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	for _, table := range []string{"jobs", "job_events", "containers", "schema_migrations"} {
+		var n int
+		err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n)
+		if err != nil || n != 1 {
+			t.Errorf("table %s: n=%d err=%v", table, n, err)
+		}
+	}
+	var fk int
+	if err := conn.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&fk); err != nil || fk != 1 {
+		t.Errorf("foreign_keys = %d, %v; want 1", fk, err)
+	}
+}
+
+func TestOpenFileIsIdempotentAndWAL(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sub", "arilbox.db")
+	for i := range 2 {
+		conn, err := Open(ctx, path)
+		if err != nil {
+			t.Fatalf("open #%d: %v", i+1, err)
+		}
+		var mode string
+		if err := conn.QueryRowContext(ctx, `PRAGMA journal_mode`).Scan(&mode); err != nil || mode != "wal" {
+			t.Errorf("journal_mode = %q, %v; want wal", mode, err)
+		}
+		var versions int
+		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&versions); err != nil {
+			t.Fatal(err)
+		}
+		if want := 1; versions != want {
+			t.Errorf("open #%d: %d migrations recorded, want %d", i+1, versions, want)
+		}
+		_ = conn.Close()
+	}
+	st, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := st.Mode().Perm(); perm != 0o700 {
+		t.Errorf("db dir mode = %o, want 700", perm)
+	}
+}
+
+func TestOpenRejectsNewerSchema(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "arilbox.db")
+	conn, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO schema_migrations VALUES (999, ?)`, FormatTime(time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+	if _, err := Open(ctx, path); !errors.Is(err, ErrTooNew) {
+		t.Fatalf("error = %v, want ErrTooNew", err)
+	}
+}
+
+func TestTimeRoundTrip(t *testing.T) {
+	in := time.Date(2026, 11, 30, 12, 34, 56, 789, time.FixedZone("x", 4*3600))
+	got, err := ParseTime(FormatTime(in))
+	if err != nil || !got.Equal(in) || got.Location() != time.UTC {
+		t.Fatalf("round trip = %v (%v), %v", got, got.Location(), err)
+	}
+	if _, err := ParseTime("yesterday"); err == nil {
+		t.Fatal("ParseTime accepted garbage")
+	}
+}
