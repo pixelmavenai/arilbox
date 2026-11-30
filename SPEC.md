@@ -267,15 +267,26 @@ rpool/arilbox/volumes/<name>/<volume>    # data volumes, mounted into containers
   filesystem).
 - The daemon never creates or imports a zpool; a missing pool is a startup error.
 
-- Snapshots use `zfs snapshot` on the rootfs dataset; volume snapshots are optional per request.
+- Snapshots use one `zfs snapshot` over the rootfs dataset and, if requested, all volume datasets
+  (one atomic point in time; crash-consistent for running containers). Restore is `zfs rollback`
+  of every dataset that has the snapshot; restoring a snapshot that has newer ones needs
+  `discard_newer` because ZFS destroys them (`zfs rollback -r`).
 - `dir` pools use LXC `dir` backing; snapshots fall back to copying (slow, documented).
   Creating containers on `dir` pools returns `not_implemented` until a later milestone.
 
 ### 6.3 Volumes
 
-- Created with a size (ZFS `refquota`) and a mount path inside the container.
-- Mounted via `lxc.mount.entry` with correct idmapped ownership.
-- Survive container deletion if `keep_volumes = true` is passed to delete.
+- Dataset `<pool>/volumes/<container>/<volume>` with a size (ZFS `refquota`; 0 = no limit),
+  mounted on the host at `<data_dir>/volumes/<container>/<volume>` (outside `/var/lib/lxc`, so
+  deleting the LXC container never reaches into it). Its root directory is owned by the
+  container's root user (host uid/gid 100000).
+- Bind-mounted via `lxc.mount.entry = <host path> <path> none bind,create=dir 0 0`. Volume names
+  match `^[a-z][a-z0-9-]{0,31}$`; mount paths are absolute, made of `[A-Za-z0-9._-]` components,
+  without `.`/`..`, not `/` and not inside `/proc`, `/sys`, `/dev` or `/run`; at most 16 volumes,
+  with unique names and mount paths that do not contain each other.
+- Created with the container (M4; adding volumes to an existing container comes later).
+- Survive container deletion if `keep_volumes=true` is passed to delete. A container created later
+  with the same name and the same volume name adopts the kept volume and its data.
 
 ---
 
@@ -310,8 +321,8 @@ Stable error codes (the UI translates by code; never rename one):
 | Code | Status | Meaning |
 |---|---|---|
 | `invalid_request` | 400 | Malformed body, unknown field, bad query parameter or field value |
-| `invalid_name` | 400 | Container or snapshot name fails §5.2 |
-| `invalid_limits` | 400 | A limit is out of range |
+| `invalid_name` | 400 | Container, snapshot or volume name, or volume mount path, is invalid (§5.2, §6.3) |
+| `invalid_limits` | 400 | A limit is out of range, or a disk quota is below the space already used |
 | `invalid_template` | 400 | Template not on the §5.5 allow-list |
 | `storage_not_found` | 400 | Unknown storage pool |
 | `not_implemented` | 400 | Field or option belongs to a later milestone (e.g. `gpu` before M5) |
@@ -324,10 +335,13 @@ Stable error codes (the UI translates by code; never rename one):
 | `not_found` / `method_not_allowed` | 404 / 405 | Unknown path / method |
 | `container_not_found` | 404 | No managed container with that name |
 | `job_not_found` | 404 | No job with that ID |
+| `snapshot_not_found` | 404 | The container has no snapshot of that name |
 | `container_exists` | 409 | Name taken (managed or unmanaged LXC container, or leftover dataset) |
 | `container_wrong_state` | 409 | Operation not allowed in the current state |
 | `target_busy` | 409 | Another job is active for this container |
 | `setup_not_needed` | 409 | First-run setup when the admin already exists |
+| `snapshot_exists` | 409 | A snapshot with that name exists |
+| `snapshot_not_latest` | 409 | Restore would destroy newer snapshots; send `discard_newer` |
 | `rate_limited` | 429 | Too many failed logins or setup attempts from this address |
 | `shutting_down` | 503 | The daemon is stopping |
 | `internal_error` | 500 | Unexpected; details only in the log |
@@ -349,7 +363,8 @@ Stable error codes (the UI translates by code; never rename one):
 |---|---|---|
 | GET | `/health` | Liveness: `{ "status": "ok" }`. No auth, even after M3 |
 | GET | `/host` | Hostname, OS, kernel, uptime, CPU/RAM totals, platform version |
-| GET | `/host/stats` | `{ "cpu_percent", "memory_total_bytes", "memory_available_bytes", "load": [1m, 5m, 15m] }`; CPU sampled over 250 ms. Per-pool usage: M4 |
+| GET | `/host/stats` | `{ "cpu_percent", "memory_total_bytes", "memory_available_bytes", "load": [1m, 5m, 15m] }`; CPU sampled over 250 ms |
+| GET | `/storage` | `{ "pools": [ { "name", "type", "used_bytes", "available_bytes" } ] }` |
 | GET | `/host/gpus` | Detected GPUs (via `nvidia-smi --query-gpu ... --format=csv`), memory, utilization |
 | GET | `/host/capabilities` | `{ "zfs": bool, "nvidia": bool, "kvm": bool, "cgroup_v2": bool }` |
 
@@ -378,7 +393,7 @@ ignored). Unknown paths return `404 not_found` and wrong methods `405 method_not
 | GET | `/containers` | `{ "containers": [ … ] }`, each as in `GET /containers/{name}` |
 | POST | `/containers` | Create → 202 job |
 | GET | `/containers/{name}` | Details + config + limits |
-| PATCH | `/containers/{name}` | Update limits / autostart / description |
+| PATCH | `/containers/{name}` | `{ "limits"?, "autostart"?, "description"? }` → 202 job; omitted fields stay, `limits` is replaced as a whole (cgroup limits apply live to a running container; `disk_gb` sets the rootfs `refquota`) |
 | DELETE | `/containers/{name}?force=bool&keep_volumes=bool` | Delete → 202 job (must be stopped, or `force=true`) |
 | POST | `/containers/{name}/start` | → 202 job (must be stopped) |
 | POST | `/containers/{name}/stop` | Optional `{ "timeout_s": 30 }` (0–600, default 30; then forced) → 202 job |
@@ -407,8 +422,9 @@ Create request:
 - Only `name` is required. `template` defaults to `[defaults].template`, `storage` to
   `[defaults].storage`, `network.bridge` to the managed bridge (no other bridge yet), `mode` to
   `dhcp`. `limits` default to 0 = unlimited (`pids_max` 0 = 4096); `limits.pids_max` is accepted too.
-- Until their milestone, these return `400 not_implemented`: `gpu: true` and `nesting: true` (M5),
-  non-empty `volumes` and `disk_gb > 0` (M4), and `dir` storage pools (later).
+- Until their milestone, these return `400 not_implemented`: `gpu: true` and `nesting: true` (M5)
+  and `dir` storage pools (later). `disk_gb` sets a ZFS `refquota` on the rootfs; `volumes` follow
+  §6.3 (`size_gb` 0 = no limit).
 - Validation and conflict checks run before the job is created.
 
 Console (`GET /containers/{name}/console`):
@@ -437,9 +453,13 @@ Container object (`GET /containers/{name}` and list entries):
   "cpu_usage_ns": 123456789, "memory_bytes": 104857600, "created_at": "2026-11-30T10:00:00Z",
   "template": "debian/13", "gpu": false, "storage": "local-zfs",
   "limits": { "cores": 4, "memory_mb": 8192, "swap_mb": 0, "disk_gb": 0, "pids_max": 0 },
-  "bridge": "arilbox0", "nesting": false, "autostart": true, "description": ""
+  "bridge": "arilbox0", "nesting": false, "autostart": true, "description": "",
+  "volumes": [ { "name": "data", "size_gb": 100, "mount": "/srv/data", "used_bytes": 1048576 } ],
+  "disk_used_bytes": 734003200
 }
 ```
+
+`disk_used_bytes` (rootfs usage) is only in `GET /containers/{name}`, not in the list.
 
 Only containers Arilbox created (recorded in its database) are listed or can be acted on. Other
 LXC containers on the host are invisible, but their names cannot be reused. A recorded container
@@ -449,10 +469,14 @@ missing from LXC is shown with `state: "error"` and can be deleted.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/containers/{name}/snapshots` | List |
-| POST | `/containers/{name}/snapshots` | `{ "name", "include_volumes": bool }` → 202 job |
-| POST | `/containers/{name}/snapshots/{snap}/restore` | → 202 job (container stopped first) |
-| DELETE | `/containers/{name}/snapshots/{snap}` | → 202 job |
+| GET | `/containers/{name}/snapshots` | `{ "snapshots": [ { "name", "created_at", "used_bytes", "volumes": [names] } ] }`, oldest first |
+| POST | `/containers/{name}/snapshots` | `{ "name", "include_volumes": bool }` → 202 job; works on running containers |
+| POST | `/containers/{name}/snapshots/{snap}/restore` | `{ "discard_newer": bool }` (optional) → 202 job: stop if running → roll back → start again if it was running |
+| DELETE | `/containers/{name}/snapshots/{snap}` | → 202 job (rootfs and volume snapshots) |
+
+Snapshot names follow §5.2. Restoring a snapshot that has newer ones without
+`"discard_newer": true` is `409 snapshot_not_latest` (the message names the snapshots that would
+be destroyed); no job is created.
 
 ### 7.5 Jobs
 
@@ -684,7 +708,8 @@ on failure **restore snapshot automatically** and mark job failed with reason.
 - Containers unprivileged with generated AppArmor profiles; no privileged mode in v1.
 - Audit log table (`audit_log`): `auth.setup`, `auth.setup_failed`, `auth.login`,
   `auth.login_failed`, and every mutating API call (`auth.logout`, `auth.password`,
-  `container.create`, `.start`, `.stop`, `.restart`, `.delete`, `.console`) with user, action,
+  `container.create`, `.start`, `.stop`, `.restart`, `.delete`, `.console`, `.update`, `.snapshot`,
+  `.restore`, `.snapshot_delete`; snapshot targets are `name@snap`) with user, action,
   target, client IP, request ID, response status and time. Failed logins record the attempted
   username only if it is a valid username. No UI in v1.
 - Optional TOTP 2FA: **later** (M6).

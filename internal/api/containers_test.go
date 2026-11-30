@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -20,48 +19,14 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/db"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
-	"github.com/pixelmavenai/arilbox/internal/storage"
+	"github.com/pixelmavenai/arilbox/internal/storage/storagetest"
 )
 
-type memStorage struct {
-	mu sync.Mutex
-	ds map[string]bool
-}
-
-func (m *memStorage) CanHostContainers(pool string) error {
-	switch pool {
-	case "local-zfs":
-		return nil
-	case "local-dir":
-		return storage.ErrNotImplemented
-	}
-	return storage.ErrPoolNotFound
-}
-
-func (m *memStorage) CreateContainerFS(_ context.Context, _ string, n core.ContainerName, _ string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.ds[n.String()] = true
-	return nil
-}
-
-func (m *memStorage) DestroyContainerFS(_ context.Context, _ string, n core.ContainerName) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	delete(m.ds, n.String())
-	return nil
-}
-
-func (m *memStorage) ContainerFSExists(_ context.Context, _ string, n core.ContainerName) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.ds[n.String()], nil
-}
-
 type apiFixture struct {
-	srv    *testServer
-	mock   *arilxc.Mock
-	runner *jobs.Runner
+	srv     *testServer
+	mock    *arilxc.Mock
+	runner  *jobs.Runner
+	storage *storagetest.Fake
 }
 
 func newAPIFixture(t *testing.T) *apiFixture {
@@ -77,8 +42,9 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	runner.Start(rctx)
 	t.Cleanup(func() { cancel(); runner.Wait() })
 	mock := arilxc.NewMock()
+	fake := storagetest.New()
 	svc := containers.New(containers.Options{
-		Backend: mock, Storage: &memStorage{ds: map[string]bool{}}, Jobs: runner, Store: containers.NewStore(conn),
+		Backend: mock, Storage: fake, Jobs: runner, Store: containers.NewStore(conn),
 		Bridge: "arilbox0", DefaultStorage: "local-zfs", DefaultTpl: arilxc.Template{Distro: "debian", Release: "13"},
 		RootfsPath: func(n core.ContainerName) string { return "/var/lib/lxc/" + n.String() + "/rootfs" },
 	})
@@ -88,7 +54,7 @@ func newAPIFixture(t *testing.T) *apiFixture {
 		Logger: slog.New(slog.DiscardHandler), Host: fakeHost{info: testHostInfo},
 		Containers: svc, Jobs: runner, Auth: authn, Audit: al, Version: "test", SSEHeartbeat: 20 * time.Millisecond,
 	})
-	return &apiFixture{srv: &testServer{Server: srv, token: tok, authn: authn, audit: al}, mock: mock, runner: runner}
+	return &apiFixture{srv: &testServer{Server: srv, token: tok, authn: authn, audit: al}, mock: mock, runner: runner, storage: fake}
 }
 
 func (f *apiFixture) req(t *testing.T, method, path, body string, csrf bool) *httptest.ResponseRecorder {
@@ -149,7 +115,7 @@ func TestContainerLifecycleViaAPI(t *testing.T) {
 		"network":{"bridge":"arilbox0","mode":"dhcp"},"gpu":false,"nesting":false,"autostart":true,"volumes":[]}`
 	id := f.jobID(t, f.req(t, http.MethodPost, "/api/v1/containers", body, true))
 	j := f.waitJob(t, id)
-	if j.Status != "succeeded" || j.Kind != "container.create" || j.Target != "web" || j.Error != nil || len(j.Steps) != 3 {
+	if j.Status != "succeeded" || j.Kind != "container.create" || j.Target != "web" || j.Error != nil || len(j.Steps) != 4 {
 		t.Fatalf("job = %+v", j)
 	}
 
@@ -222,8 +188,10 @@ func TestContainerAPIErrors(t *testing.T) {
 		{"dir pool", "POST", "/api/v1/containers", `{"name":"a","storage":"local-dir"}`, true, 400, "not_implemented"},
 		{"gpu", "POST", "/api/v1/containers", `{"name":"a","gpu":true}`, true, 400, "not_implemented"},
 		{"nesting", "POST", "/api/v1/containers", `{"name":"a","nesting":true}`, true, 400, "not_implemented"},
-		{"volumes", "POST", "/api/v1/containers", `{"name":"a","volumes":[{"name":"d","size_gb":1,"mount":"/d"}]}`, true, 400, "not_implemented"},
-		{"disk quota", "POST", "/api/v1/containers", `{"name":"a","limits":{"disk_gb":5}}`, true, 400, "not_implemented"},
+		{"bad volume name", "POST", "/api/v1/containers", `{"name":"a","volumes":[{"name":"D","mount":"/d"}]}`, true, 400, "invalid_name"},
+		{"bad mount", "POST", "/api/v1/containers", `{"name":"a","volumes":[{"name":"d","mount":"/proc/x"}]}`, true, 400, "invalid_name"},
+		{"volume field", "POST", "/api/v1/containers", `{"name":"a","volumes":[{"name":"d","mount":"/d","x":1}]}`, true, 400, "invalid_request"},
+		{"huge disk", "POST", "/api/v1/containers", `{"name":"a","limits":{"disk_gb":99999999}}`, true, 400, "invalid_limits"},
 		{"other bridge", "POST", "/api/v1/containers", `{"name":"a","network":{"bridge":"vmbr0"}}`, true, 400, "invalid_request"},
 		{"exists", "POST", "/api/v1/containers", `{"name":"taken"}`, true, 409, "container_exists"},
 		{"unmanaged exists", "POST", "/api/v1/containers", `{"name":"devs-own"}`, true, 409, "container_exists"},

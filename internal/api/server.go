@@ -15,6 +15,7 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/hostinfo"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
+	"github.com/pixelmavenai/arilbox/internal/storage"
 )
 
 // HostReader reports host facts and capabilities.
@@ -32,7 +33,12 @@ type ContainerService interface {
 	Start(ctx context.Context, name core.ContainerName) (string, error)
 	Stop(ctx context.Context, name core.ContainerName, timeout time.Duration) (string, error)
 	Restart(ctx context.Context, name core.ContainerName) (string, error)
-	Delete(ctx context.Context, name core.ContainerName, force bool) (string, error)
+	Delete(ctx context.Context, name core.ContainerName, force, keepVolumes bool) (string, error)
+	Update(ctx context.Context, name core.ContainerName, req containers.UpdateRequest) (string, error)
+	Snapshots(ctx context.Context, name core.ContainerName) ([]storage.Snapshot, error)
+	CreateSnapshot(ctx context.Context, name core.ContainerName, snap core.SnapshotName, includeVolumes bool) (string, error)
+	DeleteSnapshot(ctx context.Context, name core.ContainerName, snap core.SnapshotName) (string, error)
+	RestoreSnapshot(ctx context.Context, name core.ContainerName, snap core.SnapshotName, discardNewer bool) (string, error)
 	Console(ctx context.Context, name core.ContainerName, size arilxc.TermSize) (arilxc.Console, error)
 	Log(ctx context.Context, name core.ContainerName, n int) ([]string, error)
 }
@@ -55,6 +61,7 @@ type Options struct {
 	Audit      Auditor       // nil: no audit records (tests only)
 	Limiter    *auth.Limiter // nil: a default limiter
 	UI         fs.FS         // built web UI (web.Dist()); nil serves a "not built" page
+	Storage    StorageReader // pool usage; nil: GET /storage is not registered
 	Version    string        // platform version reported by GET /host
 	// SSEHeartbeat is the interval of keep-alive comments on event streams
 	// (default 15s).
@@ -71,6 +78,7 @@ type Server struct {
 	audit        Auditor
 	limiter      *auth.Limiter
 	ui           fs.FS
+	storage      StorageReader
 	version      string
 	sseHeartbeat time.Duration
 	mux          *http.ServeMux
@@ -88,6 +96,7 @@ func New(opts Options) *Server {
 		audit:        opts.Audit,
 		limiter:      opts.Limiter,
 		ui:           opts.UI,
+		storage:      opts.Storage,
 		version:      opts.Version,
 		sseHeartbeat: opts.SSEHeartbeat,
 		mux:          http.NewServeMux(),
@@ -134,6 +143,14 @@ func (s *Server) routes() {
 		// Audited inside the handler (a WebSocket cannot carry the CSRF header).
 		s.mux.HandleFunc("GET /api/v1/containers/{name}/console", s.protected(s.handleContainerConsole))
 		s.mux.HandleFunc("GET /api/v1/containers/{name}/log", s.protected(s.handleContainerLog))
+		s.mux.HandleFunc("PATCH /api/v1/containers/{name}", s.mutating("container.update", s.handleContainerUpdate))
+		s.mux.HandleFunc("GET /api/v1/containers/{name}/snapshots", s.protected(s.handleSnapshotList))
+		s.mux.HandleFunc("POST /api/v1/containers/{name}/snapshots", s.mutating("container.snapshot", s.handleSnapshotCreate))
+		s.mux.HandleFunc("POST /api/v1/containers/{name}/snapshots/{snap}/restore", s.mutating("container.restore", s.handleSnapshotRestore))
+		s.mux.HandleFunc("DELETE /api/v1/containers/{name}/snapshots/{snap}", s.mutating("container.snapshot_delete", s.handleSnapshotDelete))
+	}
+	if s.storage != nil {
+		s.mux.HandleFunc("GET /api/v1/storage", s.protected(s.handleStorage))
 	}
 	if s.jobs != nil {
 		s.mux.HandleFunc("GET /api/v1/jobs", s.protected(s.handleJobList))

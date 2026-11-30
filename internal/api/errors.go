@@ -49,6 +49,9 @@ var errorMapping = []struct {
 	{arilxc.ErrNotImplemented, http.StatusBadRequest, "not_implemented"},
 	{storage.ErrNotImplemented, http.StatusBadRequest, "not_implemented"},
 	{storage.ErrPoolNotFound, http.StatusBadRequest, "storage_not_found"},
+	{storage.ErrQuotaBelowUsage, http.StatusBadRequest, "invalid_limits"},
+	{storage.ErrSnapshotNotFound, http.StatusNotFound, "snapshot_not_found"},
+	{storage.ErrSnapshotExists, http.StatusConflict, "snapshot_exists"},
 	{arilxc.ErrNotFound, http.StatusNotFound, "container_not_found"},
 	{jobs.ErrNotFound, http.StatusNotFound, "job_not_found"},
 	{arilxc.ErrExists, http.StatusConflict, "container_exists"},
@@ -70,6 +73,10 @@ type errorDetail struct {
 func classify(err error) (ae *apiError, ok bool) {
 	if errors.As(err, &ae) {
 		return ae, true
+	}
+	var nl *storage.NotLatestError
+	if errors.As(err, &nl) {
+		return &apiError{Status: http.StatusConflict, Code: "snapshot_not_latest", Message: nl.Error()}, true
 	}
 	for _, m := range errorMapping {
 		if errors.Is(err, m.err) {

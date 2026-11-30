@@ -35,6 +35,16 @@ type containerResponse struct {
 	Nesting     bool         `json:"nesting"`
 	Autostart   bool         `json:"autostart"`
 	Description string       `json:"description"`
+	Volumes     []volumeBody `json:"volumes"`
+	// DiskUsedBytes is the rootfs usage; only in GET /containers/{name}.
+	DiskUsedBytes *uint64 `json:"disk_used_bytes,omitempty"`
+}
+
+type volumeBody struct {
+	Name      string `json:"name"`
+	SizeGB    int    `json:"size_gb"`
+	Mount     string `json:"mount"`
+	UsedBytes uint64 `json:"used_bytes"`
 }
 
 func toContainerResponse(c containers.Container) containerResponse {
@@ -56,7 +66,16 @@ func toContainerResponse(c containers.Container) containerResponse {
 		Nesting:     c.Nesting,
 		Autostart:   c.Autostart,
 		Description: c.Description,
+		Volumes:     toVolumes(c.Volumes),
 	}
+}
+
+func toVolumes(vs []containers.VolumeInfo) []volumeBody {
+	out := make([]volumeBody, len(vs))
+	for i, v := range vs {
+		out[i] = volumeBody{Name: v.Name, SizeGB: v.SizeGB, Mount: v.Path, UsedBytes: v.UsedBytes}
+	}
+	return out
 }
 
 func nonNil(s []string) []string {
@@ -105,7 +124,10 @@ func (s *Server) handleContainerGet(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, toContainerResponse(c))
+	resp := toContainerResponse(c)
+	used := c.DiskUsedBytes
+	resp.DiskUsedBytes = &used
+	s.writeJSON(w, http.StatusOK, resp)
 }
 
 type createRequest struct {
@@ -144,6 +166,20 @@ func (s *Server) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setAuditTarget(r, name.String())
+	vols := make([]containers.VolumeRequest, 0, len(req.Volumes))
+	for _, v := range req.Volumes {
+		vn, err := core.ParseVolumeName(v.Name)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		mount, err := core.ParseMountPath(v.Mount)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		vols = append(vols, containers.VolumeRequest{Name: vn, SizeGB: v.SizeGB, Path: mount})
+	}
 	id, err := s.containers.Create(r.Context(), containers.CreateRequest{
 		Name:        name,
 		Distro:      req.Template.Distro,
@@ -155,7 +191,7 @@ func (s *Server) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 		GPU:         req.GPU,
 		Nesting:     req.Nesting,
 		Autostart:   req.Autostart,
-		Volumes:     len(req.Volumes),
+		Volumes:     vols,
 		Description: req.Description,
 	})
 	if err != nil {
@@ -177,12 +213,12 @@ func (s *Server) handleContainerDelete(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
-	// keep_volumes is accepted for API stability; volumes arrive in M4.
-	if _, err := queryBool(r, "keep_volumes"); err != nil {
+	keep, err := queryBool(r, "keep_volumes")
+	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
-	s.accepted(w, r)(s.containers.Delete(r.Context(), name, force))
+	s.accepted(w, r)(s.containers.Delete(r.Context(), name, force, keep))
 }
 
 // handleContainerStart serves POST /api/v1/containers/{name}/start.

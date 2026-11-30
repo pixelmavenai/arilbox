@@ -121,7 +121,8 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 	}
 	run := execx.NewReal(paths)
 
-	store := storage.New(run, cfg.Storage)
+	// Volumes are mounted below <data_dir>/volumes, outside /var/lib/lxc.
+	store := storage.New(run, cfg.Storage, storage.WithVolumesDir(filepath.Join(cfg.Paths.DataDir, "volumes")))
 	if err := store.EnsureRoots(ctx); err != nil {
 		return fmt.Errorf("storage: %w", err)
 	}
@@ -186,7 +187,7 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 	}
 	handler := api.New(api.Options{
 		Logger: log, Host: hostinfo.NewReader(), Containers: svc, Jobs: runner,
-		Auth: authn, Audit: audit.New(conn, nil), UI: web.Dist(), Version: version,
+		Auth: authn, Audit: audit.New(conn, nil), UI: web.Dist(), Storage: store, Version: version,
 	})
 
 	// Two long-running parts; the first to fail stops the other.
