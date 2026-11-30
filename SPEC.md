@@ -500,7 +500,9 @@ lines (`: heartbeat`) are sent every 15 s.
 - DHCP + DNS for containers via `dnsmasq`, supervised by the daemon (restarted with backoff if it
   exits, stopped with the daemon): foreground, `--conf-file=/dev/null`, `--bind-interfaces` on
   the bridge only, range = every host address after the gateway, 1 h leases, lease file in
-  `<data_dir>/dnsmasq/<bridge>.leases`, runs as user `dnsmasq`.
+  `<data_dir>/dnsmasq/<bridge>.leases`, runs as user `dnsmasq`. The daemon creates `<data_dir>`
+  with mode 0711 (traversable, not listable) and `<data_dir>/dnsmasq` owned by `dnsmasq` with mode
+  0750; the SQLite database and its `-wal`/`-shm` files are kept at 0600.
 - NAT for outbound traffic via one nftables table `ip arilbox` with a single masquerade rule
   (`ip saddr <subnet> ip daddr != <subnet> masquerade`), replaced atomically with `nft -f -` at
   startup. No other table is touched. If the host firewall drops forwarded traffic or DHCP/DNS on
@@ -699,7 +701,7 @@ tls_cert = "/etc/arilbox/tls/cert.pem"
 tls_key = "/etc/arilbox/tls/key.pem"
 
 [paths]
-data_dir = "/var/lib/arilbox"          # SQLite DB, dnsmasq leases
+data_dir = "/var/lib/arilbox"          # SQLite DB, dnsmasq leases (mode 0711, see §9)
 catalog_dir = "/usr/share/arilbox/catalog"
 log_dir = "/var/log/arilbox"           # per-container LXC logs in <log_dir>/lxc/<name>.log
 

@@ -40,14 +40,49 @@ func ParseTime(s string) (time.Time, error) {
 }
 
 // Open opens (creating if needed) the database file at path, with WAL
-// journaling, foreign keys and a busy timeout, and applies migrations. The
-// parent directory is created with mode 0700.
+// journaling, foreign keys and a busy timeout, and applies migrations. A
+// missing parent directory is created with mode 0700. The database file and
+// its -wal/-shm files are kept at mode 0600, since the data directory may be
+// traversable by other users (dnsmasq).
 func Open(ctx context.Context, path string) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create database directory: %w", err)
 	}
+	if err := restrictFiles(path); err != nil {
+		return nil, err
+	}
 	u := url.URL{Scheme: "file", Path: path}
 	return open(ctx, u.String()+"?"+pragmas("journal_mode(WAL)"))
+}
+
+// restrictFiles creates the database file with mode 0600 if missing (SQLite
+// gives the -wal/-shm files the same mode) and tightens existing files.
+func restrictFiles(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("create database file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("create database file: %w", err)
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		st, err := os.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("database file: %w", err)
+		}
+		if !st.Mode().IsRegular() {
+			return fmt.Errorf("database file %s is not a regular file", p)
+		}
+		if st.Mode().Perm() != 0o600 {
+			if err := os.Chmod(p, 0o600); err != nil {
+				return fmt.Errorf("restrict database file: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 // OpenMemory opens a private in-memory database with migrations applied.

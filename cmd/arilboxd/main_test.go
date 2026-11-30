@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -154,4 +155,40 @@ func TestCertHosts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPrepareDataDir(t *testing.T) {
+	t.Run("creates with 0711", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "data")
+		if err := prepareDataDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		if st, _ := os.Stat(dir); st.Mode().Perm() != 0o711 {
+			t.Errorf("mode = %v, want 0711", st.Mode().Perm())
+		}
+	})
+	t.Run("adds traverse bits to 0700", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "data")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := prepareDataDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		if st, _ := os.Stat(dir); st.Mode().Perm() != 0o711 {
+			t.Errorf("mode = %v, want 0711", st.Mode().Perm())
+		}
+	})
+	t.Run("keeps a looser mode", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "data")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := prepareDataDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		if st, _ := os.Stat(dir); st.Mode().Perm() != 0o755 {
+			t.Errorf("mode = %v, want 0755", st.Mode().Perm())
+		}
+	})
 }

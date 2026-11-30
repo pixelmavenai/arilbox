@@ -1,6 +1,9 @@
 # Arilbox development configuration.
 # Relative paths are resolved against this file's directory (packaging/), so
-# local state lands in the gitignored .dev/ folder at the repo root.
+# TLS files and logs land in the gitignored .dev/ folder at the repo root.
+# Runtime state (database, dnsmasq leases) lives in /var/lib/arilbox-dev: the
+# daemon runs as root and dnsmasq drops to its own user, which cannot reach
+# into a home directory. The daemon creates it (mode 0711).
 # Production defaults are documented in SPEC.md §16.
 
 [server]
@@ -9,7 +12,7 @@ tls_cert = "../.dev/tls/cert.pem"
 tls_key = "../.dev/tls/key.pem"
 
 [paths]
-data_dir = "../.dev/data"
+data_dir = "/var/lib/arilbox-dev"
 catalog_dir = "../catalog"
 log_dir = "../.dev/log"
 

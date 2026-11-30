@@ -85,3 +85,24 @@ func TestTimeRoundTrip(t *testing.T) {
 		t.Fatal("ParseTime accepted garbage")
 	}
 }
+
+func TestOpenRestrictsFileModes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "arilbox.db")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatalf("stat %s: %v", p, err)
+		}
+		if got := st.Mode().Perm(); got != 0o600 {
+			t.Errorf("%s mode = %v, want 0600", filepath.Base(p), got)
+		}
+	}
+}

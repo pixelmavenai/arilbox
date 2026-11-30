@@ -137,7 +137,7 @@ func (c Config) DnsmasqArgs() []string {
 		"--conf-file=/dev/null",
 		"--log-facility=-",
 		"--pid-file=",
-		"--user=dnsmasq",
+		"--user=" + DnsmasqUser,
 		"--strict-order",
 		"--bind-interfaces",
 		"--except-interface=lo",
@@ -183,8 +183,8 @@ func (m *Manager) Setup(ctx context.Context) error {
 	if _, err := m.run.Run(ctx, m.cfg.NftApplySpec()); err != nil {
 		return fmt.Errorf("load nftables table %s: %w", m.cfg.Table, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(m.cfg.LeaseFile()), 0o755); err != nil {
-		return fmt.Errorf("create dnsmasq dir: %w", err)
+	if err := prepareLeaseDir(m.cfg.LeaseFile()); err != nil {
+		return err
 	}
 	m.log.InfoContext(ctx, "network ready", slog.String("bridge", m.cfg.Bridge),
 		slog.String("gateway", m.cfg.Gateway.String()), slog.String("nft_table", m.cfg.Table))

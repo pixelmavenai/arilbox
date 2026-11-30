@@ -70,7 +70,15 @@ func setup(t *testing.T) *env {
 		t.Fatalf("EnsureRoots: %v", err)
 	}
 
+	// dnsmasq drops to its own user and must traverse to <dataDir>/dnsmasq;
+	// t.TempDir creates its directories 0700, so open them up like the
+	// daemon's data_dir (0711).
 	dataDir := t.TempDir()
+	for _, d := range []string{filepath.Dir(dataDir), dataDir} {
+		if err := os.Chmod(d, 0o711); err != nil {
+			t.Fatal(err)
+		}
+	}
 	netCfg, err := netx.ParseConfig(testutil.TestBridge, testutil.TestSubnet, testutil.TestNftTable, dataDir)
 	if err != nil {
 		t.Fatal(err)

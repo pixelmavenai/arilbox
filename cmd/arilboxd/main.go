@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -95,6 +96,9 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	if err := prepareDataDir(cfg.Paths.DataDir); err != nil {
+		return err
+	}
 	conn, err := db.Open(ctx, filepath.Join(cfg.Paths.DataDir, "arilbox.db"))
 	if err != nil {
 		return err
@@ -256,4 +260,30 @@ func buildVersion() string {
 		}
 	}
 	return "devel"
+}
+
+// dataDirMode lets other users (dnsmasq, after dropping privileges) traverse
+// data_dir to reach their own subdirectory, without listing it.
+const dataDirMode fs.FileMode = 0o711
+
+// prepareDataDir creates data_dir with dataDirMode, or adds the missing
+// traverse bits to an existing one. Files inside guard themselves: the
+// database is 0600 and the dnsmasq directory 0750.
+func prepareDataDir(dir string) error {
+	if err := os.MkdirAll(dir, dataDirMode); err != nil {
+		return fmt.Errorf("create data dir: %w", err)
+	}
+	st, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("data dir: %w", err)
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("data dir %s is not a directory", dir)
+	}
+	if perm := st.Mode().Perm(); perm&dataDirMode != dataDirMode {
+		if err := os.Chmod(dir, perm|dataDirMode); err != nil {
+			return fmt.Errorf("chmod data dir: %w", err)
+		}
+	}
+	return nil
 }
