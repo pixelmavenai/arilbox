@@ -12,13 +12,16 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
 
 // TestHelperProcess is not a real test: the other tests run the test binary
-// itself as the "external program", with the mode after "--". Under -race each
-// helper exits ~1s late (the race runtime's atexit sleep); that is expected.
+// itself as the "external program", with the mode after "--". The helper
+// exits with syscall.Exit, which skips the runtime's exit hooks: under -cover
+// they print a GOCOVERDIR warning to stderr (breaking the stderr assertions),
+// and under -race they sleep ~1s.
 func TestHelperProcess(t *testing.T) {
 	i := slices.Index(os.Args, "--")
 	if i < 0 || i+1 >= len(os.Args) {
@@ -33,7 +36,7 @@ func TestHelperProcess(t *testing.T) {
 		_, _ = io.Copy(os.Stdout, os.Stdin)
 	case "fail":
 		fmt.Fprint(os.Stderr, strings.Repeat("x", 3000)+"END")
-		os.Exit(3)
+		syscall.Exit(3)
 	case "flood":
 		chunk := bytes.Repeat([]byte("y"), 64<<10)
 		for range 40 { // 2.5 MiB
@@ -44,9 +47,9 @@ func TestHelperProcess(t *testing.T) {
 	case "exit0":
 	default:
 		fmt.Fprintf(os.Stderr, "unknown mode %q", mode)
-		os.Exit(2)
+		syscall.Exit(2)
 	}
-	os.Exit(0)
+	syscall.Exit(0)
 }
 
 func helperRunner(t *testing.T) *Real {
