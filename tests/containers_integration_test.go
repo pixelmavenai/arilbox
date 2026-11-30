@@ -66,20 +66,19 @@ func setup(t *testing.T) *env {
 	}
 	run := execx.NewReal(paths)
 
-	pool := core.StorageConfig{Name: testPool, Type: core.StorageZFS, Dataset: testutil.TestDataset}
-	st := storage.New(run, []core.StorageConfig{pool})
-	if err := st.EnsureRoots(ctx); err != nil {
-		t.Fatalf("EnsureRoots: %v", err)
-	}
-
-	// dnsmasq drops to its own user and must traverse to <dataDir>/dnsmasq;
-	// t.TempDir creates its directories 0700, so open them up like the
-	// daemon's data_dir (0711).
+	// dnsmasq (its own user) and the containers' root (uid 100000, for
+	// volume bind mounts) must traverse into dataDir; t.TempDir creates its
+	// directories 0700, so open them up like the daemon's data_dir (0711).
 	dataDir := t.TempDir()
 	for _, d := range []string{filepath.Dir(dataDir), dataDir} {
 		if err := os.Chmod(d, 0o711); err != nil {
 			t.Fatal(err)
 		}
+	}
+	pool := core.StorageConfig{Name: testPool, Type: core.StorageZFS, Dataset: testutil.TestDataset}
+	st := storage.New(run, []core.StorageConfig{pool}, storage.WithVolumesDir(filepath.Join(dataDir, "volumes")))
+	if err := st.EnsureRoots(ctx); err != nil {
+		t.Fatalf("EnsureRoots: %v", err)
 	}
 	netCfg, err := netx.ParseConfig(testutil.TestBridge, testutil.TestSubnet, testutil.TestNftTable, dataDir)
 	if err != nil {

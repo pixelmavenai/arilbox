@@ -129,19 +129,32 @@ func LeftoverContainers() []string {
 	return out
 }
 
-// LeftoverDatasets lists datasets under TestDataset/containers with ItPrefix.
+// LeftoverDatasets lists rootfs and volume datasets under TestDataset whose
+// container name has ItPrefix (only the per-container level).
 func LeftoverDatasets() []string {
-	out, err := Run(execx.Zfs, "list", "-H", "-o", "name", "-r", "--", TestDataset+"/containers")
-	if err != nil {
-		return nil
-	}
 	var res []string
-	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
-		if strings.HasPrefix(l, TestDataset+"/containers/"+ItPrefix) {
-			res = append(res, l)
+	for _, root := range []string{TestDataset + "/containers", TestDataset + "/volumes"} {
+		out, err := Run(execx.Zfs, "list", "-H", "-o", "name", "-d", "1", "-r", "--", root)
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+			if strings.HasPrefix(l, root+"/"+ItPrefix) {
+				res = append(res, l)
+			}
 		}
 	}
 	return res
+}
+
+// leftoverName returns the container name of a leftover dataset.
+func leftoverName(ds string) string {
+	for _, root := range []string{TestDataset + "/containers/", TestDataset + "/volumes/"} {
+		if n, ok := strings.CutPrefix(ds, root); ok {
+			return n
+		}
+	}
+	return ""
 }
 
 // DestroyEverything removes a test container completely: kill, destroy its
@@ -151,6 +164,7 @@ func DestroyEverything(name string) error {
 	MustBeTestName(name)
 	var errs []error
 	ds := TestDataset + "/containers/" + name
+	vols := TestDataset + "/volumes/" + name
 	c, err := lxc.NewContainer(name, lxc.DefaultConfigPath())
 	if err != nil {
 		return err
@@ -161,9 +175,11 @@ func DestroyEverything(name string) error {
 			errs = append(errs, fmt.Errorf("stop %s: %w", name, err))
 		}
 	}
-	if _, err := Run(execx.Zfs, "list", "-H", "--", ds); err == nil {
-		if _, err := Run(execx.Zfs, "destroy", "-r", "--", ds); err != nil {
-			errs = append(errs, fmt.Errorf("zfs destroy %s: %w", ds, err))
+	for _, d := range []string{ds, vols} {
+		if _, err := Run(execx.Zfs, "list", "-H", "--", d); err == nil {
+			if _, err := Run(execx.Zfs, "destroy", "-r", "--", d); err != nil {
+				errs = append(errs, fmt.Errorf("zfs destroy %s: %w", d, err))
+			}
 		}
 	}
 	if c.Defined() {
@@ -184,7 +200,7 @@ func CleanLeftovers(t *testing.T) {
 		seen[n] = true
 	}
 	for _, ds := range LeftoverDatasets() {
-		seen[strings.TrimPrefix(ds, TestDataset+"/containers/")] = true
+		seen[leftoverName(ds)] = true
 	}
 	for n := range seen {
 		t.Logf("removing leftover from an earlier run: %s", n)
@@ -205,7 +221,7 @@ func AssertNoLeftovers(t *testing.T, name string) {
 		}
 	}
 	for _, ds := range LeftoverDatasets() {
-		if ds == TestDataset+"/containers/"+name {
+		if leftoverName(ds) == name {
 			t.Errorf("leftover dataset %s", ds)
 		}
 	}
