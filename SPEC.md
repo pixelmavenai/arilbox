@@ -595,7 +595,7 @@ All unit and API tests run with the race detector (`go test -race ./...`).
 
 | Milestone | Scope | Acceptance criteria |
 |---|---|---|
-| **M1 — Skeleton** | Go module, config, `arilboxd` boots, HTTPS, health endpoint, `Mock` backend | `go test -race ./...` green; `GET /api/v1/host` returns host info |
+| **M1 — Initial-Setup** | Go module, config, `arilboxd` boots, HTTPS, health endpoint, `Mock` backend | `go test -race ./...` green; `GET /api/v1/host` returns host info |
 | **M2 — Containers** | `LxcGo` (go-lxc): list/create/start/stop/delete; jobs + SSE; bridge + DHCP | Create a Debian 13 container via API, it gets an IP and reaches the internet |
 | **M3 — Auth + UI** | First-run setup, login, sessions, CSRF; dashboard, containers list/detail, console | Full container lifecycle from the browser |
 | **M4 — Storage & snapshots** | ZFS pools, volumes, quotas, snapshots/restore, limits editing | Snapshot → modify → restore returns container to prior state |

@@ -1,0 +1,22 @@
+# Local dev state (TLS certs, data dir)
+/.dev/
+
+# Frontend build output and deps
+/web/dist/
+/web/node_modules/
+
+# Binaries
+/arilboxd
+/bin/
+
+# Databases
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Archives
+*.zip
+
+# Local Claude settings
+.claude/settings.local.json
