@@ -1,0 +1,89 @@
+package core
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestParseContainerName(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		ok   bool
+	}{
+		{"single letter", "a", true},
+		{"typical", "web-01", true},
+		{"digits after letter", "ai2", true},
+		{"max length 63", "a" + strings.Repeat("b", 62), true},
+		{"too long 64", "a" + strings.Repeat("b", 63), false},
+		{"empty", "", false},
+		{"leading digit", "1web", false},
+		{"leading dash", "-web", false},
+		{"trailing dash", "web-", false},
+		{"uppercase", "Web", false},
+		{"underscore", "my_box", false},
+		{"dot", "my.box", false},
+		{"slash traversal", "../etc", false},
+		{"space", "my box", false},
+		{"newline", "web\n", false},
+		{"reserved arilbox", "arilbox", false},
+		{"reserved host", "host", false},
+		{"reserved default", "default", false},
+		{"reserved as prefix ok", "hosted", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n, err := ParseContainerName(tt.in)
+			if tt.ok {
+				if err != nil {
+					t.Fatalf("ParseContainerName(%q) error = %v, want nil", tt.in, err)
+				}
+				if n.String() != tt.in || n.IsZero() {
+					t.Fatalf("got %q (zero=%v), want %q", n.String(), n.IsZero(), tt.in)
+				}
+				return
+			}
+			if !errors.Is(err, ErrInvalidName) {
+				t.Fatalf("ParseContainerName(%q) error = %v, want ErrInvalidName", tt.in, err)
+			}
+			if !n.IsZero() {
+				t.Fatalf("invalid name returned non-zero value %q", n.String())
+			}
+		})
+	}
+}
+
+func TestParseSnapshotName(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		ok   bool
+	}{
+		{"letters", "before-upgrade", true},
+		{"leading digit", "2026-11-30", true},
+		{"dots and underscores", "v1.2_pre", true},
+		{"max length 63", "a" + strings.Repeat("b", 62), true},
+		{"too long 64", "a" + strings.Repeat("b", 63), false},
+		{"empty", "", false},
+		{"leading dot", ".hidden", false},
+		{"leading dash", "-x", false},
+		{"uppercase", "Snap", false},
+		{"slash", "a/b", false},
+		{"at sign", "pool@snap", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n, err := ParseSnapshotName(tt.in)
+			if tt.ok {
+				if err != nil || n.String() != tt.in {
+					t.Fatalf("ParseSnapshotName(%q) = %q, %v; want %q, nil", tt.in, n.String(), err, tt.in)
+				}
+				return
+			}
+			if !errors.Is(err, ErrInvalidName) {
+				t.Fatalf("ParseSnapshotName(%q) error = %v, want ErrInvalidName", tt.in, err)
+			}
+		})
+	}
+}
