@@ -43,6 +43,12 @@ var (
 	ErrSnapshotNotFound = errors.New("snapshot not found")
 	// ErrSnapshotExists means a snapshot with that name already exists.
 	ErrSnapshotExists = errors.New("snapshot already exists")
+	// ErrNoNetwork means the container started but got no IPv4 address in time.
+	ErrNoNetwork = errors.New("container has no IPv4 address")
+	// ErrTemplateDownload means fetching the template image failed.
+	ErrTemplateDownload = errors.New("template download failed")
+	// ErrUnsupported means the backend does not implement the operation (yet).
+	ErrUnsupported = errors.New("operation not supported by this backend")
 )
 
 // State is the lifecycle state of a container.

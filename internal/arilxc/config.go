@@ -1,0 +1,198 @@
+package arilxc
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/pixelmavenai/arilbox/internal/core"
+)
+
+// More errors for configuration and templates.
+var (
+	// ErrInvalidConfig means a config value failed validation before rendering.
+	ErrInvalidConfig = errors.New("invalid container configuration")
+	// ErrInvalidTemplate means the template is not on the allowed list.
+	ErrInvalidTemplate = errors.New("template not allowed")
+	// ErrInvalidLimits means a resource limit is out of range.
+	ErrInvalidLimits = errors.New("invalid resource limits")
+	// ErrNotImplemented means a requested feature belongs to a later milestone.
+	ErrNotImplemented = errors.New("not implemented yet")
+	// ErrForbiddenInclude means the template wrote an lxc.include outside
+	// /usr/share/lxc/config.
+	ErrForbiddenInclude = errors.New("forbidden lxc.include")
+)
+
+// ID mapping for unprivileged containers (SPEC §5.3). Fixed in v1.
+const (
+	idmapHostStart = 100000
+	idmapCount     = 65536
+	cpuPeriod      = 100000
+	// DefaultPidsMax applies when Limits.PidsMax is zero (SPEC §5.4).
+	DefaultPidsMax = 4096
+	// IncludeDir is the only directory lxc.include may point into: the
+	// distro common/userns configs shipped by LXC itself (SPEC §5.3).
+	IncludeDir = "/usr/share/lxc/config"
+)
+
+// Limit bounds.
+const (
+	maxCores    = 1024
+	minMemoryMB = 64
+	maxMemoryMB = 16 << 20 // 16 TiB
+	maxDiskGB   = 1 << 20  // 1 PiB
+	minPids     = 16
+	maxPids     = 4194304
+)
+
+// allowedTemplates is the template allow-list (SPEC §5.5).
+var allowedTemplates = []Template{
+	{Distro: "debian", Release: "13"},
+	{Distro: "ubuntu", Release: "24.04"},
+	{Distro: "almalinux", Release: "10"},
+	{Distro: "alpine", Release: "edge"},
+}
+
+// AllowedTemplates returns the templates containers can be created from.
+func AllowedTemplates() []Template { return append([]Template(nil), allowedTemplates...) }
+
+// ParseTemplate returns the template if it is on the allow-list.
+func ParseTemplate(distro, release string) (Template, error) {
+	for _, t := range allowedTemplates {
+		if t.Distro == distro && t.Release == release {
+			return t, nil
+		}
+	}
+	return Template{}, fmt.Errorf("%w: %s/%s", ErrInvalidTemplate, distro, release)
+}
+
+// ValidateLimits checks every limit is in range. Zero means unlimited
+// (PidsMax zero means DefaultPidsMax).
+func ValidateLimits(l Limits) error {
+	var errs []error
+	check := func(ok bool, format string, args ...any) {
+		if !ok {
+			errs = append(errs, fmt.Errorf("%w: "+format, append([]any{ErrInvalidLimits}, args...)...))
+		}
+	}
+	check(l.Cores >= 0 && l.Cores <= maxCores, "cores must be 0-%d", maxCores)
+	check(l.MemoryMB == 0 || (l.MemoryMB >= minMemoryMB && l.MemoryMB <= maxMemoryMB),
+		"memory_mb must be 0 or %d-%d", minMemoryMB, maxMemoryMB)
+	check(l.SwapMB >= 0 && l.SwapMB <= maxMemoryMB, "swap_mb must be 0-%d", maxMemoryMB)
+	check(l.DiskGB >= 0 && l.DiskGB <= maxDiskGB, "disk_gb must be 0-%d", maxDiskGB)
+	check(l.PidsMax == 0 || (l.PidsMax >= minPids && l.PidsMax <= maxPids), "pids_max must be 0 or %d-%d", minPids, maxPids)
+	return errors.Join(errs...)
+}
+
+// ConfigItem is one LXC config key/value pair.
+type ConfigItem struct {
+	Key   string
+	Value string
+}
+
+// ContainerConfig is everything RenderConfig needs. All values come from
+// validated types or daemon configuration, never raw request text.
+type ContainerConfig struct {
+	Name      core.ContainerName
+	Limits    Limits
+	Bridge    string // from daemon config (validated there)
+	Autostart bool
+	LogFile   string // absolute path chosen by the daemon
+	Nesting   bool   // M5; rejected for now
+	GPU       bool   // M5; rejected for now
+}
+
+var bridgeRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,14}$`)
+
+// RenderConfig builds the ordered LXC config items for c (SPEC §5.3). It is a
+// pure function: the same input gives the same output. Every item is rendered
+// explicitly so nothing depends on /etc/lxc/default.conf.
+func RenderConfig(c ContainerConfig) ([]ConfigItem, error) {
+	if c.Name.IsZero() {
+		return nil, fmt.Errorf("%w: empty name", ErrInvalidConfig)
+	}
+	if c.Nesting {
+		return nil, fmt.Errorf("%w: nesting (planned for M5)", ErrNotImplemented)
+	}
+	if c.GPU {
+		return nil, fmt.Errorf("%w: GPU sharing (planned for M5)", ErrNotImplemented)
+	}
+	if err := ValidateLimits(c.Limits); err != nil {
+		return nil, err
+	}
+	if !bridgeRe.MatchString(c.Bridge) {
+		return nil, fmt.Errorf("%w: bridge %q", ErrInvalidConfig, c.Bridge)
+	}
+	if !filepath.IsAbs(c.LogFile) || filepath.Clean(c.LogFile) != c.LogFile {
+		return nil, fmt.Errorf("%w: log file must be a clean absolute path", ErrInvalidConfig)
+	}
+
+	memory := "max"
+	if c.Limits.MemoryMB > 0 {
+		memory = mbToBytes(c.Limits.MemoryMB)
+	}
+	cpu := "max " + strconv.Itoa(cpuPeriod)
+	if c.Limits.Cores > 0 {
+		cpu = strconv.Itoa(c.Limits.Cores*cpuPeriod) + " " + strconv.Itoa(cpuPeriod)
+	}
+	pids := c.Limits.PidsMax
+	if pids == 0 {
+		pids = DefaultPidsMax
+	}
+	autostart := "0"
+	if c.Autostart {
+		autostart = "1"
+	}
+	idmap := fmt.Sprintf("0 %d %d", idmapHostStart, idmapCount)
+
+	items := []ConfigItem{
+		{"lxc.uts.name", c.Name.String()},
+		{"lxc.idmap", "u " + idmap},
+		{"lxc.idmap", "g " + idmap},
+		{"lxc.apparmor.profile", "generated"},
+		{"lxc.apparmor.allow_nesting", "0"},
+		{"lxc.net.0.type", "veth"},
+		{"lxc.net.0.link", c.Bridge},
+		{"lxc.net.0.flags", "up"},
+		{"lxc.net.0.name", "eth0"},
+		{"lxc.net.0.hwaddr", "00:16:3e:xx:xx:xx"}, // LXC fills in random digits once, at save
+		{"lxc.cgroup2.memory.max", memory},
+		{"lxc.cgroup2.memory.swap.max", mbToBytes(c.Limits.SwapMB)},
+		{"lxc.cgroup2.cpu.max", cpu},
+		{"lxc.cgroup2.pids.max", strconv.Itoa(pids)},
+		{"lxc.start.auto", autostart},
+		{"lxc.log.file", c.LogFile},
+		{"lxc.log.level", "INFO"},
+	}
+	for _, it := range items {
+		if strings.ContainsAny(it.Value, "\n\r\x00#") || strings.ContainsAny(it.Key, "\n\r\x00# =") {
+			return nil, fmt.Errorf("%w: forbidden character in %s", ErrInvalidConfig, it.Key)
+		}
+	}
+	return items, nil
+}
+
+// mbToBytes renders MiB as a byte count. ValidateLimits bounds the input, so
+// this cannot overflow; the check is defence in depth.
+func mbToBytes(mb int) string {
+	if mb < 0 || int64(mb) > math.MaxInt64>>20 {
+		return "0"
+	}
+	return strconv.FormatInt(int64(mb)<<20, 10)
+}
+
+// CheckIncludes verifies that every lxc.include value written by the download
+// template points to a .conf file directly inside IncludeDir.
+func CheckIncludes(values []string) error {
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if filepath.Clean(v) != v || filepath.Dir(v) != IncludeDir || filepath.Ext(v) != ".conf" {
+			return fmt.Errorf("%w: %q", ErrForbiddenInclude, v)
+		}
+	}
+	return nil
+}

@@ -1,0 +1,17 @@
+lxc.uts.name = web
+lxc.idmap = u 0 100000 65536
+lxc.idmap = g 0 100000 65536
+lxc.apparmor.profile = generated
+lxc.apparmor.allow_nesting = 0
+lxc.net.0.type = veth
+lxc.net.0.link = arilbox0
+lxc.net.0.flags = up
+lxc.net.0.name = eth0
+lxc.net.0.hwaddr = 00:16:3e:xx:xx:xx
+lxc.cgroup2.memory.max = 67108864
+lxc.cgroup2.memory.swap.max = 0
+lxc.cgroup2.cpu.max = 100000 100000
+lxc.cgroup2.pids.max = 4096
+lxc.start.auto = 0
+lxc.log.file = /var/log/arilbox/lxc/web.log
+lxc.log.level = INFO
