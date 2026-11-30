@@ -39,6 +39,7 @@ arilbox/
 │   ├── vm/                     # VmBackend interface (stub in v1; Cloud Hypervisor later)
 │   ├── storage/                # ZFS / dir storage pools, datasets, snapshots
 │   ├── netx/                   # bridge + per-container network config
+│   ├── containers/             # container service: validation, metadata, container jobs
 │   ├── jobs/                   # job runner, steps, compensation, events
 │   ├── catalog/                # app manifests (parse, validate, install jobs)
 │   ├── api/                    # HTTP handlers, auth, sessions, job endpoints, SSE

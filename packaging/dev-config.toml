@@ -11,6 +11,7 @@ tls_key = "../.dev/tls/key.pem"
 [paths]
 data_dir = "../.dev/data"
 catalog_dir = "../catalog"
+log_dir = "../.dev/log"
 
 [network]
 bridge = "arilbox0"

@@ -15,13 +15,23 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/pixelmavenai/arilbox/internal/api"
+	"github.com/pixelmavenai/arilbox/internal/arilxc"
+	"github.com/pixelmavenai/arilbox/internal/arilxc/lxcgo"
+	"github.com/pixelmavenai/arilbox/internal/containers"
 	"github.com/pixelmavenai/arilbox/internal/core"
+	"github.com/pixelmavenai/arilbox/internal/db"
+	"github.com/pixelmavenai/arilbox/internal/execx"
 	"github.com/pixelmavenai/arilbox/internal/hostinfo"
+	"github.com/pixelmavenai/arilbox/internal/jobs"
+	"github.com/pixelmavenai/arilbox/internal/netx"
+	"github.com/pixelmavenai/arilbox/internal/storage"
 	"github.com/pixelmavenai/arilbox/internal/tlsx"
 )
 
@@ -74,17 +84,108 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 		return err
 	}
 
+	return runDaemon(ctx, log, cfg, version, tlsCfg)
+}
+
+// runDaemon wires the components and runs until ctx is cancelled:
+// database → stale jobs recovered → storage roots → network → dnsmasq →
+// job runner → HTTPS API. Shutdown runs in reverse: the API stops taking
+// requests, running jobs are cancelled and compensated, dnsmasq exits.
+func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version string, tlsCfg *tls.Config) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	conn, err := db.Open(ctx, filepath.Join(cfg.Paths.DataDir, "arilbox.db"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+
+	required := []execx.Program{execx.Nft, execx.Dnsmasq}
+	for _, p := range cfg.Storage {
+		if p.Type == core.StorageZFS {
+			required = append(required, execx.Zfs)
+			break
+		}
+	}
+	paths, err := execx.Resolve(required, nil)
+	if err != nil {
+		return err
+	}
+	run := execx.NewReal(paths)
+
+	store := storage.New(run, cfg.Storage)
+	if err := store.EnsureRoots(ctx); err != nil {
+		return fmt.Errorf("storage: %w", err)
+	}
+
+	netCfg, err := netx.ParseConfig(cfg.Network.Bridge, cfg.Network.Subnet, "arilbox", cfg.Paths.DataDir)
+	if err != nil {
+		return err
+	}
+	network := netx.NewManager(netCfg, run, log)
+	if err := network.Setup(ctx); err != nil {
+		return fmt.Errorf("network: %w", err)
+	}
+
+	backend, err := lxcgo.New(lxcgo.Options{
+		LogDir: filepath.Join(cfg.Paths.LogDir, "lxc"),
+		Bridge: cfg.Network.Bridge,
+		Logger: log,
+	})
+	if err != nil {
+		return err
+	}
+
+	runner := jobs.NewRunner(jobs.NewSQLStore(conn), jobs.Options{Logger: log})
+	if n, err := runner.Recover(ctx); err != nil {
+		return fmt.Errorf("recover jobs: %w", err)
+	} else if n > 0 {
+		log.Warn("marked jobs from the previous run as failed", slog.Int("count", n))
+	}
+	runner.Start(ctx)
+	defer runner.Wait() // after cancel: running jobs finish their compensation
+
+	svc := containers.New(containers.Options{
+		Backend:        backend,
+		Storage:        store,
+		Jobs:           runner,
+		Store:          containers.NewStore(conn),
+		Bridge:         cfg.Network.Bridge,
+		DefaultStorage: cfg.Defaults.Storage,
+		DefaultTpl:     arilxc.Template{Distro: cfg.Defaults.Template.Distro, Release: cfg.Defaults.Template.Release},
+		RootfsPath:     backend.RootfsPath,
+		PrepareRootfs: func(name core.ContainerName) error {
+			return os.MkdirAll(backend.RootfsPath(name), 0o755)
+		},
+		Logger: log,
+	})
+
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", cfg.Server.Bind)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.Server.Bind, err)
 	}
-	handler := api.New(api.Options{Logger: log, Host: hostinfo.NewReader(), Version: version})
-	return serve(ctx, log, ln, tlsCfg, handler)
+	handler := api.New(api.Options{
+		Logger: log, Host: hostinfo.NewReader(), Containers: svc, Jobs: runner, Version: version,
+	})
+
+	// Two long-running parts; the first to fail stops the other.
+	var wg sync.WaitGroup
+	var dhcpErr error
+	wg.Go(func() {
+		dhcpErr = network.RunDHCP(ctx, run)
+		cancel()
+	})
+	serveErr := serve(ctx, log, ln, tlsCfg, handler)
+	cancel()
+	wg.Wait()
+	return errors.Join(serveErr, dhcpErr)
 }
 
 // serve runs an HTTPS server on ln until ctx is cancelled, then shuts down
-// gracefully. It always closes ln.
+// gracefully. It always closes ln. Request contexts derive from ctx, so open
+// event streams end when ctx is cancelled.
 func serve(ctx context.Context, log *slog.Logger, ln net.Listener, tlsCfg *tls.Config, h http.Handler) error {
 	srv := &http.Server{
 		Handler:           h,

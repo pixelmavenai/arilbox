@@ -21,6 +21,7 @@ const (
 	DefaultTLSKey     = "/etc/arilbox/tls/key.pem"
 	DefaultDataDir    = "/var/lib/arilbox"
 	DefaultCatalogDir = "/usr/share/arilbox/catalog"
+	DefaultLogDir     = "/var/log/arilbox"
 	DefaultBridge     = "arilbox0"
 	DefaultSubnet     = "10.88.0.1/24"
 )
@@ -54,6 +55,7 @@ type ServerConfig struct {
 type PathsConfig struct {
 	DataDir    string `toml:"data_dir"`
 	CatalogDir string `toml:"catalog_dir"`
+	LogDir     string `toml:"log_dir"` // per-container LXC logs go to <log_dir>/lxc
 }
 
 // NetworkConfig configures the managed bridge.
@@ -108,7 +110,7 @@ func LoadConfig(path string) (*Config, error) {
 func ParseConfig(data []byte, baseDir string) (*Config, error) {
 	cfg := Config{
 		Server:  ServerConfig{Bind: DefaultBind, TLSCert: DefaultTLSCert, TLSKey: DefaultTLSKey},
-		Paths:   PathsConfig{DataDir: DefaultDataDir, CatalogDir: DefaultCatalogDir},
+		Paths:   PathsConfig{DataDir: DefaultDataDir, CatalogDir: DefaultCatalogDir, LogDir: DefaultLogDir},
 		Network: NetworkConfig{Bridge: DefaultBridge, Subnet: DefaultSubnet},
 		Defaults: DefaultsConfig{
 			Template: TemplateConfig{Distro: "debian", Release: "13"},
@@ -145,6 +147,7 @@ func (c *Config) resolvePaths(baseDir string) {
 	resolve(&c.Server.TLSKey)
 	resolve(&c.Paths.DataDir)
 	resolve(&c.Paths.CatalogDir)
+	resolve(&c.Paths.LogDir)
 	for i := range c.Storage {
 		if c.Storage[i].Type == StorageDir {
 			resolve(&c.Storage[i].Path)
@@ -168,6 +171,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Paths.DataDir == "" {
 		bad("paths.data_dir is required")
+	}
+	if c.Paths.LogDir == "" {
+		bad("paths.log_dir is required")
 	}
 	if !bridgeNameRe.MatchString(c.Network.Bridge) {
 		bad("network.bridge %q: invalid interface name", c.Network.Bridge)

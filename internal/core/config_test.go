@@ -17,7 +17,7 @@ func TestParseConfigDefaults(t *testing.T) {
 	}
 	want := &Config{
 		Server:  ServerConfig{Bind: DefaultBind, TLSCert: DefaultTLSCert, TLSKey: DefaultTLSKey},
-		Paths:   PathsConfig{DataDir: DefaultDataDir, CatalogDir: DefaultCatalogDir},
+		Paths:   PathsConfig{DataDir: DefaultDataDir, CatalogDir: DefaultCatalogDir, LogDir: DefaultLogDir},
 		Network: NetworkConfig{Bridge: DefaultBridge, Subnet: DefaultSubnet},
 		Defaults: DefaultsConfig{
 			Template: TemplateConfig{Distro: "debian", Release: "13"},
@@ -38,6 +38,7 @@ tls_key = "/abs/key.pem"
 [paths]
 data_dir = "./data"
 catalog_dir = "/usr/share/arilbox/catalog"
+log_dir = "log"
 
 [network]
 bridge = "arilbox0"
@@ -63,7 +64,7 @@ template = { distro = "ubuntu", release = "24.04" }
 	}
 	want := &Config{
 		Server:  ServerConfig{Bind: "127.0.0.1:9443", TLSCert: "/base/tls/cert.pem", TLSKey: "/abs/key.pem"},
-		Paths:   PathsConfig{DataDir: "/base/data", CatalogDir: "/usr/share/arilbox/catalog"},
+		Paths:   PathsConfig{DataDir: "/base/data", CatalogDir: "/usr/share/arilbox/catalog", LogDir: "/base/log"},
 		Network: NetworkConfig{Bridge: "arilbox0", Subnet: "10.88.0.1/24"},
 		Storage: []StorageConfig{
 			{Name: "local-zfs", Type: StorageZFS, Dataset: "tank/arilbox"},
