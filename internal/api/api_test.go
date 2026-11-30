@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -22,6 +23,10 @@ type fakeHost struct {
 }
 
 func (f fakeHost) Read(ctx context.Context) (hostinfo.Info, error) { return f.info, f.err }
+
+func (f fakeHost) Stats(context.Context, time.Duration) (hostinfo.Stats, error) {
+	return hostinfo.Stats{CPUPercent: 12.345, MemoryTotalBytes: 64 << 30, MemoryAvailableBytes: 16 << 30, Load: [3]float64{0.5, 1, 1.5}}, f.err
+}
 
 func (f fakeHost) Capabilities(ctx context.Context) (hostinfo.Capabilities, error) {
 	return hostinfo.Capabilities{ZFS: true, CgroupV2: true}, f.err
@@ -233,5 +238,14 @@ func TestCommonHeadersAndRequestID(t *testing.T) {
 	other := do(t, s, http.MethodGet, "/api/v1/health").Header().Get(RequestIDHeader)
 	if other == id {
 		t.Error("request IDs must be unique")
+	}
+}
+
+func TestHostStats(t *testing.T) {
+	s, _ := newTestServer(t, fakeHost{})
+	rec := do(t, s, http.MethodGet, "/api/v1/host/stats")
+	want := `{"cpu_percent":12.3,"memory_total_bytes":68719476736,"memory_available_bytes":17179869184,"load":[0.5,1,1.5]}`
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+		t.Errorf("stats = %d %s", rec.Code, rec.Body)
 	}
 }

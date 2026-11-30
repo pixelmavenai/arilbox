@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 )
@@ -141,5 +142,71 @@ func TestCapabilities(t *testing.T) {
 				t.Errorf("got %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// changingFS serves /proc/stat from a list, one entry per read.
+type changingFS struct {
+	fstest.MapFS
+	stats []string
+	n     int
+}
+
+func (c *changingFS) Open(name string) (fs.File, error) {
+	if name == "proc/stat" {
+		return fstest.MapFS{"proc/stat": {Data: []byte(c.next())}}.Open(name)
+	}
+	return c.MapFS.Open(name)
+}
+
+// ReadFile shadows MapFS.ReadFile, which fs.ReadFile would otherwise use.
+func (c *changingFS) ReadFile(name string) ([]byte, error) {
+	if name == "proc/stat" {
+		return []byte(c.next()), nil
+	}
+	return c.MapFS.ReadFile(name)
+}
+
+func (c *changingFS) next() string {
+	s := c.stats[min(c.n, len(c.stats)-1)]
+	c.n++
+	return s
+}
+
+func TestStats(t *testing.T) {
+	fsys := &changingFS{
+		MapFS: fstest.MapFS{
+			"proc/meminfo": {Data: []byte("MemTotal:       65536000 kB\nMemFree:  1000 kB\nMemAvailable:   16384000 kB\n")},
+			"proc/loadavg": {Data: []byte("0.50 1.25 2.00 2/345 6789\n")},
+		},
+		// Between the samples: 100 jiffies total, 25 idle+iowait -> 75% busy.
+		stats: []string{
+			"cpu  100 0 100 700 100 0 0 0 0 0\ncpu0 1 2 3\n",
+			"cpu  150 0 125 720 105 0 0 0 0 0\ncpu0 1 2 3\n",
+		},
+	}
+	r := NewReaderFS(fsys, 4)
+	st, err := r.Stats(context.Background(), time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Stats{CPUPercent: 75, MemoryTotalBytes: 65536000 * 1024, MemoryAvailableBytes: 16384000 * 1024, Load: [3]float64{0.5, 1.25, 2}}
+	if st != want {
+		t.Errorf("Stats = %+v, want %+v", st, want)
+	}
+}
+
+func TestStatsErrors(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := NewReaderFS(&changingFS{MapFS: fstest.MapFS{}, stats: []string{"cpu 1 2 3 4 5 6 7 8\n"}}, 1)
+	if _, err := r.Stats(ctx, time.Hour); err == nil {
+		t.Error("cancelled context: no error")
+	}
+	for _, bad := range []string{"", "intr 1 2 3\n", "cpu a b c d e f g\n"} {
+		r := NewReaderFS(&changingFS{MapFS: goodFS(), stats: []string{bad}}, 1)
+		if _, err := r.Stats(context.Background(), time.Millisecond); !errors.Is(err, ErrParse) {
+			t.Errorf("stat %q: error = %v, want ErrParse", bad, err)
+		}
 	}
 }

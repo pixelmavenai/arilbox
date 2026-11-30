@@ -2,7 +2,9 @@ package api
 
 import (
 	"fmt"
+	"math"
 	"net/http"
+	"time"
 )
 
 type healthResponse struct {
@@ -57,4 +59,27 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, http.StatusOK, capabilitiesResponse{ZFS: c.ZFS, NVIDIA: c.NVIDIA, KVM: c.KVM, CgroupV2: c.CgroupV2})
+}
+
+type statsResponse struct {
+	CPUPercent           float64    `json:"cpu_percent"`
+	MemoryTotalBytes     uint64     `json:"memory_total_bytes"`
+	MemoryAvailableBytes uint64     `json:"memory_available_bytes"`
+	Load                 [3]float64 `json:"load"`
+}
+
+// statsSample is how long GET /host/stats samples CPU usage.
+const statsSample = 250 * time.Millisecond
+
+// handleStats serves GET /api/v1/host/stats (SPEC §7.2).
+func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	st, err := s.host.Stats(r.Context(), statsSample)
+	if err != nil {
+		s.writeError(w, r, fmt.Errorf("read host stats: %w", err))
+		return
+	}
+	s.writeJSON(w, http.StatusOK, statsResponse{
+		CPUPercent: math.Round(st.CPUPercent*10) / 10, MemoryTotalBytes: st.MemoryTotalBytes,
+		MemoryAvailableBytes: st.MemoryAvailableBytes, Load: st.Load,
+	})
 }

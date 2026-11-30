@@ -19,6 +19,7 @@ import (
 type HostReader interface {
 	Read(ctx context.Context) (hostinfo.Info, error)
 	Capabilities(ctx context.Context) (hostinfo.Capabilities, error)
+	Stats(ctx context.Context, interval time.Duration) (hostinfo.Stats, error)
 }
 
 // ContainerService is what the container endpoints need.
@@ -115,6 +116,7 @@ func (s *Server) routes() {
 	}
 	s.mux.HandleFunc("GET /api/v1/host", s.protected(s.handleHost))
 	s.mux.HandleFunc("GET /api/v1/host/capabilities", s.protected(s.handleCapabilities))
+	s.mux.HandleFunc("GET /api/v1/host/stats", s.protected(s.handleStats))
 
 	if s.containers != nil {
 		s.mux.HandleFunc("GET /api/v1/containers", s.protected(s.handleContainerList))
