@@ -56,7 +56,24 @@ type Backend struct {
 
 var _ arilxc.ContainerBackend = (*Backend)(nil)
 
-// New returns a Backend. It creates the log directory.
+// helperPath returns PATH with the system directories liblxc's helpers live
+// in (apparmor_parser, newuidmap/newgidmap, the download template's tools)
+// first, so root-run helpers are never resolved from user directories,
+// followed by the other absolute entries of cur without duplicates.
+func helperPath(cur string) string {
+	out := []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"}
+	for _, d := range filepath.SplitList(cur) {
+		if d != "" && filepath.IsAbs(d) && !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return strings.Join(out, string(filepath.ListSeparator))
+}
+
+// New returns a Backend. It creates the log directory and sets the process
+// PATH via helperPath: liblxc runs its helpers through PATH, and a PATH
+// without /usr/sbin (e.g. a user's PATH passed through sudo) makes start fail
+// with "apparmor_parser not available".
 func New(opts Options) (*Backend, error) {
 	if opts.LXCPath == "" {
 		opts.LXCPath = lxc.DefaultConfigPath()
@@ -72,6 +89,9 @@ func New(opts Options) (*Backend, error) {
 	}
 	if err := os.MkdirAll(opts.LogDir, 0o750); err != nil {
 		return nil, fmt.Errorf("lxcgo: create log dir: %w", err)
+	}
+	if err := os.Setenv("PATH", helperPath(os.Getenv("PATH"))); err != nil {
+		return nil, fmt.Errorf("lxcgo: set PATH: %w", err)
 	}
 	return &Backend{
 		lxcPath:   filepath.Clean(opts.LXCPath),

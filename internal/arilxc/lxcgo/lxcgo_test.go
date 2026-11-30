@@ -134,3 +134,17 @@ func TestOperationsOnMissingContainer(t *testing.T) {
 		t.Error("Create accepted a template outside the allow-list")
 	}
 }
+
+func TestHelperPath(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"", "/usr/sbin:/usr/bin:/sbin:/bin"},
+		{"/home/u/go/bin:/usr/bin:/bin", "/usr/sbin:/usr/bin:/sbin:/bin:/home/u/go/bin"},
+		{"/usr/local/go/bin::relative:/usr/sbin", "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/go/bin"},
+		{"/a:/a", "/usr/sbin:/usr/bin:/sbin:/bin:/a"},
+	}
+	for _, tt := range tests {
+		if got := helperPath(tt.in); got != tt.want {
+			t.Errorf("helperPath(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
