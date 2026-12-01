@@ -543,12 +543,19 @@ lines (`: heartbeat`) are sent every 15 s.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/catalog` | Available apps (manifest summaries) |
-| GET | `/catalog/{app_id}` | Full manifest + settings form schema |
-| POST | `/apps` | Install `{ "app_id", "name", "settings": {...} }` → 202 job |
-| GET | `/apps` | Installed apps (container + app version + health) |
-| POST | `/apps/{name}/update` | → 202 job (snapshot → update → health check → auto-rollback) |
-| DELETE | `/apps/{name}?keep_data=bool` | Uninstall → 202 job |
+| GET | `/catalog` | `{ "apps": [ { "id", "version", "category", "name", "description", "third_party", "gpu", "resources": { "cores", "memory_mb", "disk_gb" }, "has_icon" } ] }` |
+| GET | `/catalog/{app_id}` | The summary plus `services`, `images`, `volumes` (`name`, `size_gb`, `backup`), `ports` (`name`, `internal`, `expose`) and the settings form schema `settings` (`key`, `label`, `help`, `type`, `options`, `default`, `required`, `generate`) |
+| GET | `/catalog/{app_id}/icon` | The app's SVG icon, served with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` |
+| POST | `/apps` | Install `{ "app_id", "name", "settings": {...} }` → 202 job (`name` is the container name) |
+| GET | `/apps` | `{ "apps": [ { "name", "app_id", "app_name", "version", "available_version", "update_available", "state", "health", "url", "ipv4", "settings", "installed_at", "updated_at" } ] }`; `health` is `healthy`, `unhealthy`, `stopped` or `unknown` (checked live, ≤3 s per app); `settings` never includes secrets |
+| POST | `/apps/{name}/update` | → 202 job (snapshot → update → health check → auto-rollback); `409 app_up_to_date` if the catalog has no newer version; the app must be running |
+| DELETE | `/apps/{name}?keep_data=bool` | Uninstall → 202 job (the container is removed even if running; `keep_data` keeps the volumes for a reinstall with the same name) |
+
+Errors: `app_not_found` (404, not in the catalog), `app_not_installed` (404), `invalid_settings`
+(400; messages name the setting, never its value), `insufficient_resources` (400: the app needs
+more memory than the host has or more disk than the pool has free), `gpu_unavailable` (400:
+`gpu = "required"` without a GPU), `app_up_to_date` (409). Job error codes: `template_build_failed`,
+`image_pull_failed`, `app_start_failed`, `app_unhealthy`.
 
 ---
 
@@ -572,6 +579,9 @@ lines (`: heartbeat`) are sent every 15 s.
   `container.start` (`start`), `container.stop` (`stop`), `container.restart` (`stop` → `start`),
   `container.delete` (`kill` if forced → `destroy` → `forget`; not compensated). A container that
   starts but gets no IPv4 address within 60 s is a warning in the job log, not a failure.
+- Template and app jobs (M5): `template.build` (`ensure_template`, target `template/<name>`),
+  `app.install` (§11.3), `app.update` (§11.4), `app.uninstall` (the delete steps, then
+  `forget_app`). Compensations get up to 5 minutes each.
 
 ---
 
@@ -675,30 +685,71 @@ timeout_s = 60
 Multi-service apps (e.g. Nextcloud + Postgres + Redis) use `[[services]]` blocks, run as one
 Podman pod inside one container.
 
+As built in M5:
+
+- A single-image app sets `runtime.image` (plus optional `runtime.command` and `runtime.env`);
+  every setting becomes an environment variable of that one service, and each volume's `mount`
+  is the path inside the app's OCI container. A stack leaves `runtime.image` out and lists
+  `[[services]]` (`name`, `image`, `command`, `env`, `volumes = [{ volume, mount }]`, `gpu`,
+  `after = [earlier services]`); its volumes have no `mount`.
+- All services use the container's network (`Network=host`): they reach each other on
+  `127.0.0.1` (so a database binds there), and the app's ports are reachable at the container's
+  address. That replaces the pod.
+- `env` values are literals or exactly `${SETTING}`; `${ARILBOX_IPV4}` and `${ARILBOX_NAME}`
+  are filled in with the container's address and name.
+- `third_party = true` marks an image not published by the app's own project (shown in the UI).
+- Settings may have `help`, `required` and, for `secret`, `generate = true` (an empty value gets
+  32 random hex characters).
+
 ### 11.2 Validation rules
 
 - `image` must be pinned by digest; `:latest` or tag-only images are rejected.
 - `id` follows the container name regex.
 - `gpu = "required"` apps cannot be installed if `capabilities.nvidia = false`.
 - `secret` settings are stored encrypted at rest and never returned by the API.
+- As built in M5, also: unknown keys are errors; images are fully qualified
+  (`registry/path@sha256:<64 hex>`, no tag); `runtime.type` is `oci` (`script`/`image` are
+  `not_implemented`) and `runtime.base` is `app-runner-debian13`; ports use `expose = "internal"`
+  (`lan`/`tunnel` are `not_implemented`); the health check is `http://127.0.0.1:<one of the app's
+  ports>/<path>` with `timeout_s` 5–1800; command arguments and select options use only
+  `[A-Za-z0-9._/:=@+,-]`; setting keys look like environment variables and do not start with
+  `ARILBOX_`; secrets have no default; texts are plain (no control characters).
+- Secret settings are sealed with AES-256-GCM using `<data_dir>/secret.key` (32 random bytes,
+  mode 0600, created on first start); the associated data binds each value to its app and key.
 
 ### 11.3 Install job steps
 
-1. Validate manifest, settings and capacity (RAM, disk, GPU, name conflict).
-2. Create container from `base` template with limits, nesting, GPU if needed.
-3. Create volumes.
-4. Start container; wait for network.
-5. Write a Podman Quadlet unit (`/etc/containers/systemd/<app>.container`) from the manifest.
-6. Pull image; `systemctl daemon-reload && systemctl start <app>`.
-7. Health check until `timeout_s`.
-8. Record installed app; report URL.
+1. Validate manifest, settings and capacity (RAM, disk, GPU, name conflict) — before the job.
+2. `ensure_template`: build the app-runner template if needed (§5.5).
+3. `create_dataset` … `record`: the container steps of §8, as a clone of the template with the
+   manifest's limits, nesting, autostart, the GPU if `required` (or `optional` and present), and
+   the volumes mounted at `/var/lib/arilbox-app/<volume>`.
+4. `start`: start the container and wait for its address.
+5. `write_units`: for each service, an env file `/etc/arilbox-app/<service>.env` (0600; the
+   settings, or the service's `env`) and a Quadlet unit
+   `/etc/containers/systemd/app-<service>.container` (`Network=host`, `Pull=never`, the volumes
+   bound to the service's mount paths, `AddDevice=nvidia.com/gpu=all` with a GPU), written from
+   stdin, never on a command line; then `systemctl daemon-reload`.
+6. `pull`: `podman pull` every image by digest.
+7. `start_app`: `systemctl start app-<service>.service` in order.
+8. `health`: `curl` the health URL inside the container until it answers or `timeout_s` passes.
+9. `record_app`: save the app (secret settings sealed) and report its URL
+   (`http://<container IPv4>:<first port>/`).
 
 Failure at any step → compensation (stop + destroy container, keep nothing unless volumes pre-existed).
+The template stays.
 
 ### 11.4 Update job
 
 Snapshot container (+ volumes) → update image digest → restart → health check →
 on failure **restore snapshot automatically** and mark job failed with reason.
+
+Steps: `snapshot` (`arilbox-update-<UTC time>`) → `write_units` → `pull` → `restart_app` →
+`health` → `record_app`. If any step after the snapshot fails, the snapshot step's compensation
+stops the container, rolls it back to the snapshot (container and volumes) and starts it again.
+The snapshot is kept after a successful update (visible in the container's snapshots). Stored
+settings carry over; settings new in the version get their defaults. In v1 an update may not
+change the app's volumes (`400 not_implemented`); resource limits stay as installed.
 
 ### 11.5 Catalog source
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/pixelmavenai/arilbox/internal/arilxc"
 	"github.com/pixelmavenai/arilbox/internal/auth"
+	"github.com/pixelmavenai/arilbox/internal/catalog"
 	"github.com/pixelmavenai/arilbox/internal/containers"
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
@@ -47,6 +48,12 @@ var errorMapping = []struct {
 	{arilxc.ErrInvalidLimits, http.StatusBadRequest, "invalid_limits"},
 	{arilxc.ErrInvalidTemplate, http.StatusBadRequest, "invalid_template"},
 	{containers.ErrGPUUnavailable, http.StatusBadRequest, "gpu_unavailable"},
+	{catalog.ErrInvalidSettings, http.StatusBadRequest, "invalid_settings"},
+	{catalog.ErrInsufficient, http.StatusBadRequest, "insufficient_resources"},
+	{catalog.ErrNotImplemented, http.StatusBadRequest, "not_implemented"},
+	{catalog.ErrAppNotFound, http.StatusNotFound, "app_not_found"},
+	{catalog.ErrNotInstalled, http.StatusNotFound, "app_not_installed"},
+	{catalog.ErrUpToDate, http.StatusConflict, "app_up_to_date"},
 	{arilxc.ErrNotImplemented, http.StatusBadRequest, "not_implemented"},
 	{storage.ErrNotImplemented, http.StatusBadRequest, "not_implemented"},
 	{storage.ErrPoolNotFound, http.StatusBadRequest, "storage_not_found"},

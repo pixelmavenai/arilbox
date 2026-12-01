@@ -27,6 +27,7 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/arilxc/lxcgo"
 	"github.com/pixelmavenai/arilbox/internal/audit"
 	"github.com/pixelmavenai/arilbox/internal/auth"
+	"github.com/pixelmavenai/arilbox/internal/catalog"
 	"github.com/pixelmavenai/arilbox/internal/containers"
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/db"
@@ -145,7 +146,9 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 		return err
 	}
 
-	runner := jobs.NewRunner(jobs.NewSQLStore(conn), jobs.Options{Logger: log})
+	// Compensations get 5 minutes each: an app update's rollback stops,
+	// rolls back and restarts the container.
+	runner := jobs.NewRunner(jobs.NewSQLStore(conn), jobs.Options{Logger: log, CompensateTimeout: 5 * time.Minute})
 	if n, err := runner.Recover(ctx); err != nil {
 		return fmt.Errorf("recover jobs: %w", err)
 	} else if n > 0 {
@@ -174,6 +177,46 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 		Logger: log,
 	})
 
+	// The app catalog (SPEC §11.5). Invalid apps are logged and left out.
+	appCatalog, err := catalog.Load(os.DirFS(cfg.Paths.CatalogDir))
+	if err != nil {
+		log.Warn("some catalog apps are invalid and were left out", slog.String("dir", cfg.Paths.CatalogDir), slog.Any("error", err))
+	}
+	log.Info("app catalog loaded", slog.String("dir", cfg.Paths.CatalogDir), slog.Int("apps", len(appCatalog.List())))
+	secretKey, err := catalog.LoadOrCreateKey(filepath.Join(cfg.Paths.DataDir, "secret.key"))
+	if err != nil {
+		return err
+	}
+	sealer, err := catalog.NewSealer(secretKey)
+	if err != nil {
+		return err
+	}
+	apps := catalog.NewApps(catalog.Options{
+		Catalog:    func() *catalog.Catalog { return appCatalog },
+		Containers: svc, Backend: backend, Storage: store, Jobs: runner,
+		Store: catalog.NewStore(conn), Sealer: sealer, Pool: cfg.Defaults.Storage, Logger: log,
+		GPUAvailable: func(ctx context.Context) bool {
+			c, err := host.Capabilities(ctx)
+			return err == nil && c.NVIDIA
+		},
+		Capacity: func(ctx context.Context, pool string) (uint64, uint64, error) {
+			info, err := host.Read(ctx)
+			if err != nil {
+				return 0, 0, err
+			}
+			usage, err := store.Usage(ctx)
+			if err != nil {
+				return 0, 0, err
+			}
+			for _, u := range usage {
+				if u.Name == pool {
+					return info.MemoryTotalBytes, u.AvailableBytes, nil
+				}
+			}
+			return info.MemoryTotalBytes, 0, fmt.Errorf("storage pool %q not found", pool)
+		},
+	})
+
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", cfg.Server.Bind)
 	if err != nil {
@@ -193,7 +236,8 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 	handler := api.New(api.Options{
 		Logger: log, Host: host, Containers: svc, Jobs: runner,
 		Auth: authn, Audit: audit.New(conn, nil), UI: web.Dist(), Storage: store, Version: version,
-		GPUs: hostinfo.GPUQuery{Run: run},
+		GPUs:    hostinfo.GPUQuery{Run: run},
+		Catalog: func() *catalog.Catalog { return appCatalog }, Apps: apps,
 	})
 
 	// Two long-running parts; the first to fail stops the other.

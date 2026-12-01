@@ -11,6 +11,7 @@ import (
 
 	"github.com/pixelmavenai/arilbox/internal/arilxc"
 	"github.com/pixelmavenai/arilbox/internal/auth"
+	"github.com/pixelmavenai/arilbox/internal/catalog"
 	"github.com/pixelmavenai/arilbox/internal/containers"
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/hostinfo"
@@ -48,6 +49,14 @@ type ContainerService interface {
 	Log(ctx context.Context, name core.ContainerName, n int) ([]string, error)
 }
 
+// AppService is what the app endpoints need.
+type AppService interface {
+	Install(ctx context.Context, req catalog.InstallRequest) (string, error)
+	Update(ctx context.Context, name core.ContainerName) (string, error)
+	Uninstall(ctx context.Context, name core.ContainerName, keepData bool) (string, error)
+	List(ctx context.Context) ([]catalog.App, error)
+}
+
 // JobService is what the job endpoints need.
 type JobService interface {
 	List(ctx context.Context, limit int) ([]jobs.Job, error)
@@ -68,7 +77,11 @@ type Options struct {
 	UI         fs.FS         // built web UI (web.Dist()); nil serves a "not built" page
 	Storage    StorageReader // pool usage; nil: GET /storage is not registered
 	GPUs       GPUReader     // nil: GET /host/gpus lists none
-	Version    string        // platform version reported by GET /host
+	// Catalog returns the current app catalog; Apps manages installed apps.
+	// Both nil: the catalog and app routes are not registered.
+	Catalog func() *catalog.Catalog
+	Apps    AppService
+	Version string // platform version reported by GET /host
 	// SSEHeartbeat is the interval of keep-alive comments on event streams
 	// (default 15s).
 	SSEHeartbeat time.Duration
@@ -86,6 +99,8 @@ type Server struct {
 	ui           fs.FS
 	storage      StorageReader
 	gpus         GPUReader
+	catalog      func() *catalog.Catalog
+	apps         AppService
 	version      string
 	sseHeartbeat time.Duration
 	mux          *http.ServeMux
@@ -105,6 +120,8 @@ func New(opts Options) *Server {
 		ui:           opts.UI,
 		storage:      opts.Storage,
 		gpus:         opts.GPUs,
+		catalog:      opts.Catalog,
+		apps:         opts.Apps,
 		version:      opts.Version,
 		sseHeartbeat: opts.SSEHeartbeat,
 		mux:          http.NewServeMux(),
@@ -160,6 +177,15 @@ func (s *Server) routes() {
 	}
 	if s.storage != nil {
 		s.mux.HandleFunc("GET /api/v1/storage", s.protected(s.handleStorage))
+	}
+	if s.catalog != nil && s.apps != nil {
+		s.mux.HandleFunc("GET /api/v1/catalog", s.protected(s.handleCatalogList))
+		s.mux.HandleFunc("GET /api/v1/catalog/{app_id}", s.protected(s.handleCatalogGet))
+		s.mux.HandleFunc("GET /api/v1/catalog/{app_id}/icon", s.protected(s.handleCatalogIcon))
+		s.mux.HandleFunc("GET /api/v1/apps", s.protected(s.handleAppList))
+		s.mux.HandleFunc("POST /api/v1/apps", s.mutating("app.install", s.handleAppInstall))
+		s.mux.HandleFunc("POST /api/v1/apps/{name}/update", s.mutating("app.update", s.handleAppUpdate))
+		s.mux.HandleFunc("DELETE /api/v1/apps/{name}", s.mutating("app.uninstall", s.handleAppUninstall))
 	}
 	if s.jobs != nil {
 		s.mux.HandleFunc("GET /api/v1/jobs", s.protected(s.handleJobList))
