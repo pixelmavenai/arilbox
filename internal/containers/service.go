@@ -294,8 +294,11 @@ type CreateRequest struct {
 	Volumes     []VolumeRequest
 	Description string
 	// Base, when set, clones the container from a prepared template
-	// instead of downloading Distro/Release (internal use: apps).
+	// instead of downloading Distro/Release (internal use: apps). It is
+	// read when the steps run, so an earlier step may fill it in.
 	Base *Base
+	// AppID marks the container as an app's (internal use: apps).
+	AppID string
 }
 
 // Base is a sealed template version to clone a container from (SPEC §5.5).
@@ -368,8 +371,8 @@ func invalid(format string, args ...any) error {
 // A volume kept from an earlier container with this name is adopted with
 // its data; undoing a failed create removes only volumes it created.
 func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error) {
-	if req.Base != nil {
-		return "", invalid("base templates are for apps only")
+	if req.Base != nil || req.AppID != "" {
+		return "", invalid("base templates and app ids are for apps only")
 	}
 	steps, err := s.CreateSteps(ctx, req)
 	if err != nil {
@@ -397,15 +400,7 @@ func (s *Service) CreateSteps(ctx context.Context, req CreateRequest) ([]jobs.St
 	}
 	var tpl arilxc.Template
 	tplName := ""
-	if req.Base != nil {
-		if req.Base.Template.IsZero() || req.Base.Version.String() == "" {
-			return nil, invalid("base template and version are required")
-		}
-		if err := arilxc.ValidateDistroConfig(req.Base.Distro); err != nil {
-			return nil, err
-		}
-		tplName = req.Base.Template.String()
-	} else {
+	if req.Base == nil {
 		distro, release := req.Distro, req.Release
 		if distro == "" && release == "" {
 			distro, release = s.o.DefaultTpl.Distro, s.o.DefaultTpl.Release
@@ -462,16 +457,13 @@ func (s *Service) CreateSteps(ctx context.Context, req CreateRequest) ([]jobs.St
 		Autostart: req.Autostart,
 		Mounts:    mounts,
 	}
-	if req.Base != nil {
-		d := req.Base.Distro
-		d.Includes = slices.Clone(d.Includes)
-		spec.Prepared = &d
-	}
+	// A Base may still be empty here: an earlier step of the caller's job
+	// (ensure_template) fills it in, so it is read when the steps run.
 	base := req.Base
 	rec := Record{
 		Name: req.Name.String(), Storage: pool, Template: tplName, Limits: req.Limits,
 		Bridge: s.o.Bridge, GPU: req.GPU, GPUs: slices.Clone(req.GPUs), Nesting: req.Nesting,
-		Autostart: req.Autostart, Description: req.Description, Volumes: volRecs,
+		Autostart: req.Autostart, Description: req.Description, Volumes: volRecs, AppID: req.AppID,
 	}
 	vols := req.Volumes
 	var createdVols []core.VolumeName // to undo; adopted volumes are kept
@@ -480,6 +472,9 @@ func (s *Service) CreateSteps(ctx context.Context, req CreateRequest) ([]jobs.St
 			StepID: "create_dataset", StepLabel: "Creating storage",
 			RunFn: func(ctx context.Context, jc *jobs.Ctx) error {
 				if base != nil {
+					if base.Template.IsZero() || base.Version.String() == "" {
+						return errors.New("create: the base template is not ready")
+					}
 					jc.Logf("Cloning template %s@%s", base.Template, base.Version)
 					if err := s.o.Storage.CloneContainerFS(ctx, pool, base.Template, base.Version, name, s.o.RootfsPath(name)); err != nil {
 						return err
@@ -531,8 +526,16 @@ func (s *Service) CreateSteps(ctx context.Context, req CreateRequest) ([]jobs.St
 		jobs.StepFunc{
 			StepID: "create_rootfs", StepLabel: "Downloading template and creating container",
 			RunFn: func(ctx context.Context, jc *jobs.Ctx) error {
+				spec := spec
 				if base == nil {
 					jc.Logf("Template %s (the first download can take a few minutes)", tpl)
+				} else {
+					if err := arilxc.ValidateDistroConfig(base.Distro); err != nil {
+						return err
+					}
+					d := base.Distro
+					d.Includes = slices.Clone(d.Includes)
+					spec.Prepared = &d
 				}
 				if err := s.o.Backend.Create(ctx, spec); err != nil {
 					s.logTail(jc, name)
@@ -549,6 +552,9 @@ func (s *Service) CreateSteps(ctx context.Context, req CreateRequest) ([]jobs.St
 			RunFn: func(ctx context.Context, jc *jobs.Ctx) error {
 				r := rec
 				r.CreatedAt = s.o.Now()
+				if base != nil {
+					r.Template = base.Template.String()
+				}
 				return s.o.Store.Insert(ctx, r)
 			},
 			CompensateFn: func(ctx context.Context, jc *jobs.Ctx) error {
@@ -729,12 +735,22 @@ func (s *Service) Restart(ctx context.Context, name core.ContainerName) (string,
 //
 // Steps: [kill] → destroy → [destroy_volumes] → forget.
 func (s *Service) Delete(ctx context.Context, name core.ContainerName, force, keepVolumes bool) (string, error) {
-	c, err := s.managed(ctx, name)
+	steps, err := s.DeleteSteps(ctx, name, force, keepVolumes)
 	if err != nil {
 		return "", err
 	}
+	return s.o.Jobs.Submit(ctx, jobs.Spec{Kind: KindDelete, Target: name.String(), Steps: steps})
+}
+
+// DeleteSteps checks the container can be deleted and returns the delete
+// steps (see Delete) for use in a larger job such as an app uninstall.
+func (s *Service) DeleteSteps(ctx context.Context, name core.ContainerName, force, keepVolumes bool) ([]jobs.Step, error) {
+	c, err := s.managed(ctx, name)
+	if err != nil {
+		return nil, err
+	}
 	if c.State != arilxc.StateStopped && c.State != arilxc.StateError && !force {
-		return "", fmt.Errorf("%w: %s is %s (stop it first or use force=true)", arilxc.ErrWrongState, name, c.State)
+		return nil, fmt.Errorf("%w: %s is %s (stop it first or use force=true)", arilxc.ErrWrongState, name, c.State)
 	}
 	pool := c.Storage
 	var steps []jobs.Step
@@ -770,5 +786,5 @@ func (s *Service) Delete(ctx context.Context, name core.ContainerName, force, ke
 			RunFn: func(ctx context.Context, jc *jobs.Ctx) error { return s.o.Store.Delete(ctx, name.String()) },
 		},
 	)
-	return s.o.Jobs.Submit(ctx, jobs.Spec{Kind: KindDelete, Target: name.String(), Steps: steps})
+	return steps, nil
 }
