@@ -1,0 +1,90 @@
+# Nextcloud 35.0.3 (apache) with PostgreSQL 17.12 and Redis 8.6.8, all pinned
+# by digest. The three services share the container's network on localhost;
+# the database and Redis listen on 127.0.0.1 only.
+id = "nextcloud"
+version = "1.0.0"
+category = "storage"
+
+[name]
+en = "Nextcloud"
+
+[description]
+en = "Files, calendars and contacts in your own cloud, with PostgreSQL and Redis."
+
+[runtime]
+type = "oci"
+base = "app-runner-debian13"
+
+[resources]
+cores = 2
+memory_mb = 4096
+disk_gb = 20
+gpu = "none"
+
+[[volumes]]
+name = "db"
+size_gb = 20
+backup = true
+
+[[volumes]]
+name = "html"
+size_gb = 0
+backup = true
+
+[[ports]]
+name = "web"
+internal = 80
+expose = "internal"
+
+[[settings]]
+key = "ADMIN_USER"
+label = { en = "Admin user name" }
+type = "string"
+default = "admin"
+required = true
+
+[[settings]]
+key = "ADMIN_PASSWORD"
+label = { en = "Admin password" }
+help = { en = "Leave empty to generate one; it is never shown again." }
+type = "secret"
+generate = true
+
+[[settings]]
+key = "DB_PASSWORD"
+label = { en = "Database password" }
+help = { en = "Used only between Nextcloud and its database. Leave empty to generate one." }
+type = "secret"
+generate = true
+
+[[services]]
+name = "db"
+image = "docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9"
+command = ["postgres", "-c", "listen_addresses=127.0.0.1"]
+env = { POSTGRES_DB = "nextcloud", POSTGRES_USER = "nextcloud", POSTGRES_PASSWORD = "${DB_PASSWORD}" }
+volumes = [ { volume = "db", mount = "/var/lib/postgresql/data" } ]
+
+[[services]]
+name = "redis"
+image = "docker.io/library/redis@sha256:876fabd22bbc477bbf0c8b1341f311ccaf7d948feb8db8e9d2a95c8d62d05e86"
+command = ["redis-server", "--bind", "127.0.0.1", "--protected-mode", "yes"]
+
+[[services]]
+name = "nextcloud"
+image = "docker.io/library/nextcloud@sha256:8b59ac6b521409e84ae084429f1cc9e4b381aa39d836ac38f7a03e9fb913fd9f"
+volumes = [ { volume = "html", mount = "/var/www/html" } ]
+after = ["db", "redis"]
+
+[services.env]
+POSTGRES_HOST = "127.0.0.1"
+POSTGRES_DB = "nextcloud"
+POSTGRES_USER = "nextcloud"
+POSTGRES_PASSWORD = "${DB_PASSWORD}"
+REDIS_HOST = "127.0.0.1"
+NEXTCLOUD_ADMIN_USER = "${ADMIN_USER}"
+NEXTCLOUD_ADMIN_PASSWORD = "${ADMIN_PASSWORD}"
+NEXTCLOUD_TRUSTED_DOMAINS = "${ARILBOX_IPV4}"
+
+[health]
+http = "http://127.0.0.1:80/status.php"
+timeout_s = 900

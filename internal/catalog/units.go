@@ -33,14 +33,27 @@ func VolumePath(vol string) string { return path.Join(VolumeRoot, vol) }
 // prefix keeps app services from shadowing the system's own units.
 func UnitName(service string) string { return "app-" + service + ".service" }
 
+// Target is the container an app is rendered for.
+type Target struct {
+	Name string // container name
+	IPv4 string // its address
+	GPU  bool   // it has a GPU (GPU-optional services then use it)
+}
+
 // RenderUnits returns the Quadlet units and environment files of an app
-// (SPEC §11.3 step 5). settings are resolved values (ResolveSettings);
-// gpu says whether the container has a GPU, which GPU-optional services
-// then use. The output is deterministic.
-func RenderUnits(m *Manifest, settings map[string]string, gpu bool) ([]File, error) {
+// (SPEC §11.3 step 5). settings are resolved values (ResolveSettings).
+// The output is deterministic.
+func RenderUnits(m *Manifest, settings map[string]string, tgt Target) ([]File, error) {
+	values := map[string]string{}
+	for k, v := range settings {
+		values[k] = v
+	}
+	// Built-ins last: they always win.
+	values[VarIPv4], values[VarName] = tgt.IPv4, tgt.Name
+	gpu := tgt.GPU
 	var files []File
 	for _, s := range m.RunServices() {
-		env, err := serviceEnv(m, s, settings)
+		env, err := serviceEnv(m, s, values)
 		if err != nil {
 			return nil, err
 		}

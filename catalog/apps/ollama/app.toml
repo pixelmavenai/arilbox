@@ -1,0 +1,44 @@
+# Ollama 0.40.19 (docker.io/ollama/ollama:0.40.19, pinned by digest).
+id = "ollama"
+version = "1.0.0"
+category = "ai"
+
+[name]
+en = "Ollama"
+
+[description]
+en = "Run large language models locally, with an HTTP API on port 11434."
+
+[runtime]
+type = "oci"
+base = "app-runner-debian13"
+image = "docker.io/ollama/ollama@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4"
+
+[resources]
+cores = 4
+memory_mb = 8192
+disk_gb = 20
+gpu = "required"
+
+[[volumes]]
+name = "models"
+mount = "/root/.ollama"
+size_gb = 100
+backup = true
+
+[[ports]]
+name = "api"
+internal = 11434
+expose = "internal"
+
+[[settings]]
+key = "OLLAMA_KEEP_ALIVE"
+label = { en = "Keep models loaded for" }
+help = { en = "How long an unused model stays in GPU memory (-1 keeps it loaded)." }
+type = "select"
+options = ["5m", "1h", "24h", "-1"]
+default = "5m"
+
+[health]
+http = "http://127.0.0.1:11434/api/tags"
+timeout_s = 120

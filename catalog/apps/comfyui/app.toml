@@ -1,0 +1,46 @@
+# ComfyUI via the community image docker.io/yanwk/comfyui-boot:cu126-slim-20261130
+# (pinned by digest). ComfyUI publishes no official image, hence third_party.
+# CUDA 12.6 works with NVIDIA driver 550 and newer.
+id = "comfyui"
+version = "1.0.0"
+category = "ai"
+third_party = true
+
+[name]
+en = "ComfyUI"
+
+[description]
+en = "A node-based interface for image generation with diffusion models. The first start downloads ComfyUI and can take several minutes."
+
+[runtime]
+type = "oci"
+base = "app-runner-debian13"
+image = "docker.io/yanwk/comfyui-boot@sha256:3a6b7fed1ba6d8e7401fcfc38e19dfee04875335e680e84aa7a37cf60c8f6209"
+
+[resources]
+cores = 4
+memory_mb = 16384
+disk_gb = 40
+gpu = "required"
+
+[[volumes]]
+name = "data"
+mount = "/root"
+size_gb = 200
+backup = true
+
+[[ports]]
+name = "web"
+internal = 8188
+expose = "internal"
+
+[[settings]]
+key = "CLI_ARGS"
+label = { en = "Extra ComfyUI arguments" }
+help = { en = "Passed to ComfyUI on start, for example --lowvram." }
+type = "string"
+default = ""
+
+[health]
+http = "http://127.0.0.1:8188/"
+timeout_s = 1800

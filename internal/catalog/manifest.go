@@ -29,6 +29,15 @@ var (
 // app-runner template family.
 const AppRunnerBase = "app-runner-debian13"
 
+// Built-in values a manifest's env may reference besides its settings;
+// they are filled in at install time.
+const (
+	VarIPv4 = "ARILBOX_IPV4" // the app container's IPv4 address
+	VarName = "ARILBOX_NAME" // the app container's name
+)
+
+func builtinVar(k string) bool { return k == VarIPv4 || k == VarName }
+
 // GPU requirement of an app.
 const (
 	GPURequired = "required"
@@ -293,7 +302,7 @@ func validateEnv(env map[string]string, settings map[string]Setting) error {
 			if sm == nil {
 				return bad("env %s: a setting reference must be the whole value, like ${KEY}", k)
 			}
-			if _, ok := settings[sm[1]]; !ok {
+			if _, ok := settings[sm[1]]; !ok && !builtinVar(sm[1]) {
 				return bad("env %s refers to unknown setting %s", k, sm[1])
 			}
 			continue
@@ -385,8 +394,8 @@ func (m *Manifest) validateSettings() (map[string]Setting, error) {
 	}
 	out := map[string]Setting{}
 	for _, s := range m.Settings {
-		if !envKeyRe.MatchString(s.Key) {
-			return nil, bad("setting key %q must look like an environment variable", s.Key)
+		if !envKeyRe.MatchString(s.Key) || strings.HasPrefix(s.Key, "ARILBOX_") {
+			return nil, bad("setting key %q must look like an environment variable (not ARILBOX_*)", s.Key)
 		}
 		if _, dup := out[s.Key]; dup {
 			return nil, bad("setting %s listed twice", s.Key)

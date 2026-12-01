@@ -1,0 +1,38 @@
+# Cloudflare Tunnel connector 2026.11.2 (docker.io/cloudflare/cloudflared,
+# pinned by digest). It connects out to Cloudflare; nothing listens on the LAN.
+id = "cloudflared"
+version = "1.0.0"
+category = "network"
+
+[name]
+en = "Cloudflare Tunnel"
+
+[description]
+en = "Connects a Cloudflare Tunnel from this server, using the tunnel token from your Cloudflare dashboard."
+
+[runtime]
+type = "oci"
+base = "app-runner-debian13"
+image = "docker.io/cloudflare/cloudflared@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6"
+command = ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:20241", "run"]
+
+[resources]
+cores = 1
+memory_mb = 256
+disk_gb = 2
+gpu = "none"
+
+[[ports]]
+name = "metrics"
+internal = 20241
+expose = "internal"
+
+[[settings]]
+key = "TUNNEL_TOKEN"
+label = { en = "Tunnel token" }
+type = "secret"
+required = true
+
+[health]
+http = "http://127.0.0.1:20241/ready"
+timeout_s = 120

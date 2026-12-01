@@ -96,7 +96,7 @@ volumes = [ { volume = "db", mount = "/var/lib/postgresql/data" } ]
 name = "web"
 image = "ghcr.io/example/notes@` + digest + `"
 command = ["serve", "--port=8080"]
-env = { DB_PASS = "${DB_PASSWORD}", ADMIN = "${ADMIN_USER}", DB_HOST = "127.0.0.1" }
+env = { DB_PASS = "${DB_PASSWORD}", ADMIN = "${ADMIN_USER}", DB_HOST = "127.0.0.1", URL_HOST = "${ARILBOX_IPV4}" }
 volumes = [ { volume = "files", mount = "/data" } ]
 after = ["db"]
 [health]
@@ -150,6 +150,7 @@ func TestParseRejects(t *testing.T) {
 		{"health timeout", "timeout_s = 60", "timeout_s = 1", ErrInvalidManifest},
 		{"mount proc", `mount = "/root/.ollama"`, `mount = "/proc/x"`, ErrInvalidManifest},
 		{"bad setting key", `key = "OLLAMA_KEEP_ALIVE"`, `key = "keep alive"`, ErrInvalidManifest},
+		{"reserved setting key", `key = "OLLAMA_KEEP_ALIVE"`, `key = "ARILBOX_IPV4"`, ErrInvalidManifest},
 		{"default not an option", `default = "5m"`, `default = "2h"`, ErrInvalidManifest},
 		{"bad option", `options = ["5m", "1h", "-1"]`, `options = ["5m", "a b"]`, ErrInvalidManifest},
 		{"no name", `en = "Ollama"`, `fr = "Ollama"`, ErrInvalidManifest},
@@ -251,11 +252,11 @@ func TestRenderUnitsGolden(t *testing.T) {
 	}{
 		{"ollama-gpu", o, map[string]string{"OLLAMA_KEEP_ALIVE": "1h"}, true},
 		{"ollama-nogpu", o, map[string]string{"OLLAMA_KEEP_ALIVE": "5m"}, false},
-		{"stack", s, map[string]string{"DB_PASSWORD": "pw-1", "ADMIN_USER": "alice"}, false},
+		{"stack", s, map[string]string{"DB_PASSWORD": "pw-1", "ADMIN_USER": "alice", VarIPv4: "spoofed"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.golden, func(t *testing.T) {
-			files, err := RenderUnits(tt.m, tt.settings, tt.gpu)
+			files, err := RenderUnits(tt.m, tt.settings, Target{Name: "box", IPv4: "10.88.0.7", GPU: tt.gpu})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -317,5 +318,38 @@ func TestCompareVersions(t *testing.T) {
 		if got := CompareVersions(tt.a, tt.b); got != tt.want {
 			t.Errorf("CompareVersions(%s, %s) = %d", tt.a, tt.b, got)
 		}
+	}
+}
+
+// TestBuiltinCatalog loads the shipped catalog: all five v1 apps (SPEC
+// §11.6) are valid and have icons.
+func TestBuiltinCatalog(t *testing.T) {
+	c, err := Load(os.DirFS(filepath.Join("..", "..", "catalog")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, e := range c.List() {
+		ids = append(ids, e.Manifest.ID)
+		if e.Icon == nil {
+			t.Errorf("%s has no icon", e.Manifest.ID)
+		}
+		settings := map[string]any{}
+		for _, s := range e.Manifest.Settings {
+			if s.Required && s.Default == nil && !s.Generate {
+				settings[s.Key] = "x"
+			}
+		}
+		values, err := ResolveSettings(e.Manifest, settings)
+		if err != nil {
+			t.Errorf("%s settings: %v", e.Manifest.ID, err)
+			continue
+		}
+		if _, err := RenderUnits(e.Manifest, values, Target{Name: e.Manifest.ID, IPv4: "10.88.0.2", GPU: true}); err != nil {
+			t.Errorf("%s render: %v", e.Manifest.ID, err)
+		}
+	}
+	if diff := cmp.Diff([]string{"cloudflared", "comfyui", "nextcloud", "ollama", "open-webui"}, ids); diff != "" {
+		t.Errorf("apps (-want +got):\n%s", diff)
 	}
 }

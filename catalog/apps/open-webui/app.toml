@@ -1,0 +1,50 @@
+# Open WebUI v0.13.5 (ghcr.io/open-webui/open-webui:v0.13.5, pinned by digest).
+id = "open-webui"
+version = "1.0.0"
+category = "ai"
+
+[name]
+en = "Open WebUI"
+
+[description]
+en = "A web chat interface for local language models, for example an Ollama app."
+
+[runtime]
+type = "oci"
+base = "app-runner-debian13"
+image = "ghcr.io/open-webui/open-webui@sha256:e0dc5a8bf5c71cadf339d1e7b9408b357da75fb2854f82cad57a1609fadf2a22"
+
+[resources]
+cores = 2
+memory_mb = 4096
+disk_gb = 20
+gpu = "none"
+
+[[volumes]]
+name = "data"
+mount = "/app/backend/data"
+size_gb = 20
+backup = true
+
+[[ports]]
+name = "web"
+internal = 8080
+expose = "internal"
+
+[[settings]]
+key = "OLLAMA_BASE_URL"
+label = { en = "Ollama address" }
+help = { en = "For example http://10.88.0.20:11434 (the IP of your Ollama app)." }
+type = "string"
+default = ""
+
+[[settings]]
+key = "WEBUI_SECRET_KEY"
+label = { en = "Session secret" }
+help = { en = "Leave empty to generate one." }
+type = "secret"
+generate = true
+
+[health]
+http = "http://127.0.0.1:8080/health"
+timeout_s = 600
