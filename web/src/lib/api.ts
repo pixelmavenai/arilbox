@@ -54,6 +54,8 @@ export interface Container {
   created_at: string;
   template: string;
   gpu: boolean;
+  gpus: number[];
+  app_id?: string;
   storage: string;
   limits: Limits;
   bridge: string;
@@ -121,9 +123,73 @@ export interface Job {
   finished_at: string | null;
 }
 
+export interface GPU {
+  index: number;
+  name: string;
+  uuid: string;
+  memory_total_bytes: number;
+  memory_used_bytes: number;
+  utilization_percent: number;
+  driver_version: string;
+}
+
+export type GPUNeed = 'required' | 'optional' | 'none';
+
+export interface CatalogApp {
+  id: string;
+  version: string;
+  category: string;
+  name: string;
+  description: string;
+  third_party: boolean;
+  gpu: GPUNeed;
+  resources: { cores: number; memory_mb: number; disk_gb: number };
+  has_icon: boolean;
+}
+
+export type SettingType = 'string' | 'number' | 'bool' | 'select' | 'secret';
+
+export interface AppSetting {
+  key: string;
+  label: string;
+  help?: string;
+  type: SettingType;
+  options?: string[];
+  default?: string | number | boolean;
+  required: boolean;
+  generate: boolean;
+}
+
+export interface CatalogDetail extends CatalogApp {
+  services: string[];
+  images: string[];
+  volumes: { name: string; size_gb: number; backup: boolean }[];
+  ports: { name: string; internal: number; expose: string }[];
+  settings: AppSetting[];
+}
+
+export type AppHealth = 'healthy' | 'unhealthy' | 'stopped' | 'unknown';
+
+export interface InstalledApp {
+  name: string;
+  app_id: string;
+  app_name: string;
+  version: string;
+  available_version: string;
+  update_available: boolean;
+  state: ContainerState;
+  health: AppHealth;
+  url: string;
+  ipv4: string[];
+  settings: Record<string, string>;
+  installed_at: string;
+  updated_at: string;
+}
+
 export interface CreateRequest {
   name: string;
   template?: { distro: string; release: string };
+  gpu?: boolean;
   limits?: Partial<Limits>;
   autostart?: boolean;
   description?: string;
@@ -222,6 +288,16 @@ export const api = {
   host: () => request<HostInfo>('GET', '/host'),
   stats: () => request<HostStats>('GET', '/host/stats'),
   capabilities: () => request<Capabilities>('GET', '/host/capabilities'),
+  gpus: () => request<{ gpus: GPU[] }>('GET', '/host/gpus'),
+
+  catalog: () => request<{ apps: CatalogApp[] }>('GET', '/catalog'),
+  catalogApp: (id: string) => request<CatalogDetail>('GET', `/catalog/${enc(id)}`),
+  apps: () => request<{ apps: InstalledApp[] }>('GET', '/apps'),
+  installApp: (appId: string, name: string, settings: Record<string, string | number | boolean>) =>
+    request<{ job_id: string }>('POST', '/apps', { app_id: appId, name, settings }),
+  updateApp: (name: string) => request<{ job_id: string }>('POST', `/apps/${enc(name)}/update`),
+  uninstallApp: (name: string, keepData: boolean) =>
+    request<{ job_id: string }>('DELETE', `/apps/${enc(name)}?keep_data=${keepData}`),
 
   containers: () => request<{ containers: Container[] }>('GET', '/containers'),
   container: (name: string) => request<Container>('GET', `/containers/${enc(name)}`),
@@ -271,7 +347,18 @@ export function validMountPath(path: string): boolean {
   return !['/proc', '/sys', '/dev', '/run'].some((r) => path === r || path.startsWith(r + '/'));
 }
 
-/** Container name rule (SPEC §5.2), checked before sending. */
+/** Container name rule (SPEC §5.2), checked before sending. Names of
+ * template builders (arilbox-build-*) are reserved (SPEC §5.5). */
 export function validContainerName(name: string): boolean {
-  return /^[a-z][a-z0-9-]{0,62}$/.test(name) && !name.endsWith('-') && !['arilbox', 'host', 'default'].includes(name);
+  return (
+    /^[a-z][a-z0-9-]{0,62}$/.test(name) &&
+    !name.endsWith('-') &&
+    !['arilbox', 'host', 'default'].includes(name) &&
+    !name.startsWith('arilbox-build-')
+  );
+}
+
+/** URL of an app's catalog icon (served sandboxed by the daemon). */
+export function iconURL(appId: string): string {
+  return `/api/v1/catalog/${enc(appId)}/icon`;
 }

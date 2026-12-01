@@ -81,6 +81,9 @@
       <dl class="facts">
         <dt>{t('containers.ipv4')}</dt><dd class="mono">{c.ipv4.join(', ') || t('containers.noIP')}</dd>
         <dt>{t('containers.template')}</dt><dd>{c.template}</dd>
+        {#if c.app_id}<dt>{t('detail.app')}</dt><dd><a href="#/apps">{c.app_id}</a></dd>{/if}
+        <dt>{t('detail.gpu')}</dt>
+        <dd>{c.gpu ? (c.gpus.length > 0 ? t('detail.gpuSome', { gpus: c.gpus.join(', ') }) : t('detail.gpuAll')) : t('detail.no')}</dd>
         <dt>{t('detail.limits')}</dt><dd>{limitsText(c)}</dd>
         <dt>{t('containers.memory')}</dt><dd>{c.state === 'running' ? bytes(c.memory_bytes) : '—'}</dd>
         <dt>{t('detail.cpuTime')}</dt><dd>{c.state === 'running' ? duration(c.cpu_usage_ns / 1e9) : '—'}</dd>

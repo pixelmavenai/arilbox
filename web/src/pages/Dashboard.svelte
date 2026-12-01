@@ -6,6 +6,7 @@
     errorText,
     type Capabilities,
     type Container,
+    type GPU,
     type HostInfo,
     type HostStats,
     type Job,
@@ -20,6 +21,7 @@
   let containers = $state<Container[]>([]);
   let jobs = $state<Job[]>([]);
   let pools = $state<PoolUsage[]>([]);
+  let gpus = $state<GPU[]>([]);
   let error = $state('');
 
   const running = $derived(containers.filter((c) => c.state === 'running'));
@@ -27,14 +29,16 @@
 
   async function load() {
     try {
-      const [h, s, c, list, j, st] = await Promise.all([
+      const [h, s, c, list, j, st, g] = await Promise.all([
         api.host(),
         api.stats(),
         api.capabilities(),
         api.containers(),
         api.jobs(10),
         api.storage(),
+        api.gpus(),
       ]);
+      gpus = g.gpus;
       pools = st.pools;
       host = h;
       stats = s;
@@ -110,6 +114,29 @@
           <dt>{t(`dashboard.cap.${key}`)}</dt>
           <dd class={caps[key] ? 'notice' : 'muted'}>{caps[key] ? t('dashboard.cap.yes') : t('dashboard.cap.no')}</dd>
         {/each}
+      </dl>
+    </section>
+  {/if}
+
+  {#if gpus.length > 0}
+    <section class="card">
+      <h2>{t('dashboard.gpus')}</h2>
+      <dl class="facts">
+        {#each gpus as g (g.uuid || g.index)}
+          <dt>{t('dashboard.gpuIndex', { index: g.index })}</dt>
+          <dd>
+            {g.name}
+            <div class="muted">
+              {t('dashboard.gpuValue', {
+                used: bytes(g.memory_used_bytes),
+                total: bytes(g.memory_total_bytes),
+                util: g.utilization_percent,
+              })}
+            </div>
+            <meter min="0" max={g.memory_total_bytes} value={g.memory_used_bytes} aria-label={g.name}></meter>
+          </dd>
+        {/each}
+        <dt>{t('dashboard.gpuDriver')}</dt><dd class="mono">{gpus[0]!.driver_version}</dd>
       </dl>
     </section>
   {/if}

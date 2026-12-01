@@ -16,6 +16,8 @@
   let disk = $state(0);
   let volumes = $state<{ name: string; size: number; mount: string }[]>([]);
   let autostart = $state(false);
+  let gpu = $state(false);
+  let nvidia = $state(false);
   let description = $state('');
   let error = $state('');
   let busy = $state(false);
@@ -27,6 +29,10 @@
 
   $effect(() => {
     dialog.showModal();
+    api.capabilities().then(
+      (c) => (nvidia = c.nvidia),
+      () => (nvidia = false),
+    );
   });
 
   async function submit(e: SubmitEvent) {
@@ -44,6 +50,7 @@
         volumes: volumes.map((v) => ({ name: v.name, size_gb: Number(v.size) || 0, mount: v.mount })),
         autostart,
         description,
+        ...(gpu ? { gpu: true } : {}),
       });
       void activity.track(job_id);
       dialog.close();
@@ -118,6 +125,14 @@
       {#if touched && badVolume}<p class="error">{t('create.invalidVolume', { n: badVolume })}</p>{/if}
       <button type="button" onclick={() => volumes.push({ name: '', size: 0, mount: '' })}>{t('create.addVolume')}</button>
     </fieldset>
+
+    {#if nvidia}
+      <div class="field check">
+        <input id="c-gpu" type="checkbox" bind:checked={gpu} aria-describedby="c-gpu-help" />
+        <label for="c-gpu">{t('create.gpu')}</label>
+      </div>
+      <div class="help" id="c-gpu-help">{t('create.gpuHelp')}</div>
+    {/if}
 
     <div class="field check">
       <input id="c-auto" type="checkbox" bind:checked={autostart} />

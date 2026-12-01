@@ -5,6 +5,8 @@
   import { parseHash, type Route } from './lib/router';
   import { session } from './lib/session.svelte';
   import ContainerDetail from './pages/ContainerDetail.svelte';
+  import Apps from './pages/Apps.svelte';
+  import Catalog from './pages/Catalog.svelte';
   import Containers from './pages/Containers.svelte';
   import Dashboard from './pages/Dashboard.svelte';
   import Login from './pages/Login.svelte';
@@ -74,6 +76,10 @@
       <ContainerDetail name={route.container} tab={route.tab} />
     {:else if screen === 'containers'}
       <Containers />
+    {:else if screen === 'catalog'}
+      <Catalog />
+    {:else if screen === 'apps'}
+      <Apps />
     {:else if screen === 'settings'}
       <Settings />
     {:else}

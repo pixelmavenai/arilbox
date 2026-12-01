@@ -4,6 +4,8 @@
 export type Route =
   | { name: 'dashboard' }
   | { name: 'containers' }
+  | { name: 'catalog' }
+  | { name: 'apps' }
   | { name: 'container'; container: string; tab: 'overview' | 'snapshots' | 'console' | 'log' }
   | { name: 'settings' }
   | { name: 'setup'; token: string }
@@ -31,6 +33,10 @@ export function parseHash(hash: string): Route {
       const tab = parts[2] === 'console' || parts[2] === 'log' || parts[2] === 'snapshots' ? parts[2] : 'overview';
       return { name: 'container', container: parts[1], tab };
     }
+    case 'catalog':
+      return { name: 'catalog' };
+    case 'apps':
+      return { name: 'apps' };
     case 'settings':
       return { name: 'settings' };
     case 'setup':
@@ -53,6 +59,10 @@ export function href(route: Route): string {
       const base = `#/containers/${encodeURIComponent(route.container)}`;
       return route.tab === 'overview' ? base : `${base}/${route.tab}`;
     }
+    case 'catalog':
+      return '#/catalog';
+    case 'apps':
+      return '#/apps';
     case 'settings':
       return '#/settings';
     case 'setup':

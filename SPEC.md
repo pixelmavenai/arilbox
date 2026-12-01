@@ -823,6 +823,12 @@ change the app's volumes (`400 not_implemented`); resource limits stay as instal
   containers (list, actions, create dialog), container detail (overview, console, log), settings
   (password only), and an activity panel that follows jobs started in the tab over SSE. Editable
   limits, snapshots and volumes come with M4; catalog and installed apps with M5.
+- Built in M5: the App catalog page (cards with sandboxed icons, GPU and third-party badges, an
+  install dialog generated from the settings schema; secrets are password fields, empty generated
+  secrets are left to the daemon), the Installed apps page (state, live health, address, update
+  with a confirmation that explains the automatic rollback, uninstall with "Keep its data" on by
+  default), a GPU card on the dashboard, a GPU option in the create dialog and GPU/app facts on the
+  container overview.
 - Hash routes (`#/containers/web/console`); the daemon serves `index.html` for any non-API path
   and the hashed assets under `/assets/` with long-lived caching. Strict CSP: scripts and
   connections only from the daemon's origin.

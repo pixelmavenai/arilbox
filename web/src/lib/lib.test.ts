@@ -6,6 +6,7 @@ import {
   ApiError,
   CSRF_HEADER,
   consoleURL,
+  iconURL,
   request,
   setUnauthorizedHandler,
   validContainerName,
@@ -59,6 +60,8 @@ describe('i18n', () => {
     }
     for (const s of ['connecting', 'connected', 'closed']) expect(has(`console.${s}`), s).toBe(true);
     for (const s of ['zfs', 'nvidia', 'kvm', 'cgroup_v2']) expect(has(`dashboard.cap.${s}`), s).toBe(true);
+    for (const s of ['healthy', 'unhealthy', 'stopped', 'unknown']) expect(has(`apps.healthValue.${s}`), s).toBe(true);
+    for (const k of ['app.install', 'app.update', 'app.uninstall', 'template.build']) expect(has(`jobs.kind.${k}`), k).toBe(true);
   });
 
   it('every SPEC §7 error code has a message', () => {
@@ -68,6 +71,8 @@ describe('i18n', () => {
       'csrf_failed', 'invalid_setup_token', 'container_not_found', 'container_exists',
       'container_wrong_state', 'target_busy', 'setup_not_needed', 'rate_limited', 'shutting_down',
       'internal_error', 'snapshot_not_found', 'snapshot_exists', 'snapshot_not_latest',
+      'gpu_unavailable', 'invalid_settings', 'insufficient_resources', 'app_not_found', 'app_not_installed',
+      'app_up_to_date', 'template_build_failed', 'image_pull_failed', 'app_start_failed', 'app_unhealthy',
     ];
     expect(codes.filter((c) => !has(`error.${c}`))).toEqual([]);
   });
@@ -139,7 +144,7 @@ describe('api.request', () => {
 describe('helpers', () => {
   it('validates container names like SPEC §5.2', () => {
     for (const ok of ['a', 'web', 'web-1', 'a'.repeat(63)]) expect(validContainerName(ok), ok).toBe(true);
-    for (const bad of ['', 'Web', '1web', 'web-', 'we_b', 'a'.repeat(64), 'host', 'default', 'arilbox']) {
+    for (const bad of ['', 'Web', '1web', 'web-', 'we_b', 'a'.repeat(64), 'host', 'default', 'arilbox', 'arilbox-build-x']) {
       expect(validContainerName(bad), bad).toBe(false);
     }
   });
@@ -153,6 +158,10 @@ describe('helpers', () => {
     for (const bad of ['', '/', 'srv', '/srv/', '/a b', '/srv/../etc', '/proc', '/dev/shm', '/run/x']) {
       expect(validMountPath(bad), bad).toBe(false);
     }
+  });
+
+  it('builds icon URLs', () => {
+    expect(iconURL('open-webui')).toBe('/api/v1/catalog/open-webui/icon');
   });
 
   it('builds console URLs on the current origin', () => {
@@ -177,6 +186,8 @@ describe('router', () => {
   it('parses hashes', () => {
     expect(parseHash('')).toEqual({ name: 'dashboard' });
     expect(parseHash('#/containers')).toEqual({ name: 'containers' });
+    expect(parseHash('#/catalog')).toEqual({ name: 'catalog' });
+    expect(parseHash('#/apps')).toEqual({ name: 'apps' });
     expect(parseHash('#/containers/web')).toEqual({ name: 'container', container: 'web', tab: 'overview' });
     expect(parseHash('#/containers/web/console')).toEqual({ name: 'container', container: 'web', tab: 'console' });
     expect(parseHash('#/containers/web/bogus')).toEqual({ name: 'container', container: 'web', tab: 'overview' });
@@ -189,6 +200,8 @@ describe('router', () => {
     const routes: Route[] = [
       { name: 'dashboard' },
       { name: 'containers' },
+      { name: 'catalog' },
+      { name: 'apps' },
       { name: 'container', container: 'web', tab: 'overview' },
       { name: 'container', container: 'web', tab: 'log' },
       { name: 'settings' },

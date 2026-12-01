@@ -25,6 +25,8 @@
   <nav aria-label={t('nav.main')}>
     <a href="#/" aria-current={section === 'dashboard' ? 'page' : undefined}>{t('nav.dashboard')}</a>
     <a href="#/containers" aria-current={section === 'containers' ? 'page' : undefined}>{t('nav.containers')}</a>
+    <a href="#/apps" aria-current={section === 'apps' ? 'page' : undefined}>{t('nav.apps')}</a>
+    <a href="#/catalog" aria-current={section === 'catalog' ? 'page' : undefined}>{t('nav.catalog')}</a>
     <a href="#/settings" aria-current={section === 'settings' ? 'page' : undefined}>{t('nav.settings')}</a>
   </nav>
   <div class="user">

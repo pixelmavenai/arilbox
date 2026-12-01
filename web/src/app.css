@@ -77,7 +77,8 @@ button,
   display: inline-block;
 }
 
-button.primary {
+button.primary,
+.button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
