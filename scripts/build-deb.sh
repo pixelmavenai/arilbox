@@ -16,6 +16,7 @@
 # The Maintainer field defaults to the GitHub no-reply address; set
 # DEB_MAINTAINER="Name <email>" to change it.
 set -euo pipefail
+umask 022 # package files must not be group- or world-writable
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$REPO"
@@ -118,6 +119,7 @@ chmod 0644 "$ROOT/DEBIAN/md5sums"
 
 deb=$OUT/arilbox_${version}_amd64.deb
 dpkg-deb --root-owner-group -Zxz --build "$ROOT" "$deb" >/dev/null
+cd "$REPO"
 rm -rf "$SRC"
 echo "build-deb: wrote $deb"
 "$REPO/scripts/check-deb.sh" "$deb"
