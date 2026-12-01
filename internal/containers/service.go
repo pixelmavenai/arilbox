@@ -446,16 +446,15 @@ func (s *Service) CreateSteps(ctx context.Context, req CreateRequest) ([]jobs.St
 		volRecs = append(volRecs, VolumeRecord{Name: v.Name.String(), SizeGB: v.SizeGB, Path: v.Path.String()})
 	}
 	spec := arilxc.CreateSpec{
-		Name:      req.Name,
-		Template:  tpl,
-		Storage:   pool,
-		Limits:    req.Limits,
-		Network:   arilxc.Network{Bridge: s.o.Bridge, Mode: "dhcp"},
-		GPU:       req.GPU,
-		GPUs:      slices.Clone(req.GPUs),
-		Nesting:   req.Nesting,
-		Autostart: req.Autostart,
-		Mounts:    mounts,
+		Name:     req.Name,
+		Template: tpl,
+		Storage:  pool,
+		Limits:   req.Limits,
+		Network:  arilxc.Network{Bridge: s.o.Bridge, Mode: "dhcp"},
+		GPU:      req.GPU,
+		GPUs:     slices.Clone(req.GPUs),
+		Nesting:  req.Nesting,
+		Mounts:   mounts,
 	}
 	// A Base may still be empty here: an earlier step of the caller's job
 	// (ensure_template) fills it in, so it is read when the steps run.

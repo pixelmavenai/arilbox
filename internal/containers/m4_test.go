@@ -228,8 +228,8 @@ func TestUpdate(t *testing.T) {
 	limits := arilxc.Limits{Cores: 2, MemoryMB: 2048, DiskGB: 30}
 	auto, desc := true, "web server"
 	f.done(t)(f.svc.Update(ctx, name, UpdateRequest{Limits: &limits, Autostart: &auto, Description: &desc}))
-	if l, _ := f.mock.Limits(name); l != limits || !f.mock.Autostart(name) || f.storage.Quota("web") != 30 {
-		t.Errorf("applied: limits=%+v autostart=%v quota=%d", l, f.mock.Autostart(name), f.storage.Quota("web"))
+	if l, _ := f.mock.Limits(name); l != limits || f.storage.Quota("web") != 30 {
+		t.Errorf("applied: limits=%+v quota=%d", l, f.storage.Quota("web"))
 	}
 	c, _ := f.svc.Get(ctx, name)
 	if c.Limits != limits || !c.Autostart || c.Description != desc {

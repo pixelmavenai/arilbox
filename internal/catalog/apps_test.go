@@ -245,7 +245,7 @@ func TestInstall(t *testing.T) {
 		t.Errorf("cloned from %q", got)
 	}
 	spec, _ := f.mock.CreatedSpec(cn(t, "site"))
-	if !spec.Nesting || spec.GPU || !spec.Autostart || len(spec.Mounts) != 1 || spec.Mounts[0].Path.String() != "/var/lib/arilbox-app/data" ||
+	if !spec.Nesting || spec.GPU || len(spec.Mounts) != 1 || spec.Mounts[0].Path.String() != "/var/lib/arilbox-app/data" ||
 		spec.Limits.MemoryMB != 256 || spec.Limits.DiskGB != 2 {
 		t.Errorf("container spec = %+v", spec)
 	}

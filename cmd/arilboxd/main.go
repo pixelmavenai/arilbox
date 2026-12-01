@@ -178,6 +178,21 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 		Logger: log,
 	})
 
+	// Autostart containers once per host boot, now that bridge, storage and
+	// job runner are ready (SPEC §5.3). A daemon restart leaves alone what a
+	// user stopped.
+	first, err := containers.FirstStartSinceBoot(bootIDPath, filepath.Join(cfg.Paths.DataDir, "last-boot-id"))
+	if err != nil {
+		log.Warn("cannot tell whether the host was rebooted; starting autostart containers", slog.Any("error", err))
+	}
+	if first {
+		res, err := svc.StartAutostart(ctx)
+		if err != nil {
+			log.Error("autostart", slog.Any("error", err))
+		}
+		log.Info("autostart after host boot", slog.Any("started", res.Started), slog.Any("skipped", res.Skipped))
+	}
+
 	// The app catalog (SPEC §11.5). Invalid apps are logged and left out.
 	appCatalog, err := catalog.Load(os.DirFS(cfg.Paths.CatalogDir))
 	if err != nil {
@@ -350,6 +365,9 @@ func buildVersion() string {
 	}
 	return "devel"
 }
+
+// bootIDPath holds the kernel's random ID of the current boot.
+const bootIDPath = "/proc/sys/kernel/random/boot_id"
 
 // dataDirMode lets other users (dnsmasq, after dropping privileges) traverse
 // data_dir to reach their own subdirectory, without listing it.

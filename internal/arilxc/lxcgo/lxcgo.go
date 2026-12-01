@@ -270,15 +270,14 @@ func (b *Backend) Create(ctx context.Context, spec arilxc.CreateSpec) (err error
 		bridge = b.bridge
 	}
 	items, err := arilxc.RenderConfig(arilxc.ContainerConfig{
-		Name:      spec.Name,
-		Limits:    spec.Limits,
-		Bridge:    bridge,
-		Autostart: spec.Autostart,
-		LogFile:   b.LogPath(spec.Name),
-		Nesting:   spec.Nesting,
-		GPU:       spec.GPU,
-		GPUs:      spec.GPUs,
-		Mounts:    spec.Mounts,
+		Name:    spec.Name,
+		Limits:  spec.Limits,
+		Bridge:  bridge,
+		LogFile: b.LogPath(spec.Name),
+		Nesting: spec.Nesting,
+		GPU:     spec.GPU,
+		GPUs:    spec.GPUs,
+		Mounts:  spec.Mounts,
 	})
 	if err != nil {
 		return err
@@ -529,20 +528,6 @@ func (b *Backend) SetLimits(ctx context.Context, name core.ContainerName, limits
 		}
 	}
 	return b.saveItems(c, name, items)
-}
-
-// SetAutostart sets lxc.start.auto in the container's config.
-func (b *Backend) SetAutostart(ctx context.Context, name core.ContainerName, autostart bool) error {
-	c, err := b.openDefined(ctx, name)
-	if err != nil {
-		return err
-	}
-	defer release(c)
-	v := "0"
-	if autostart {
-		v = "1"
-	}
-	return b.saveItems(c, name, []arilxc.ConfigItem{{Key: "lxc.start.auto", Value: v}})
 }
 
 // saveItems replaces each key's value in the config and writes the file.

@@ -24,7 +24,6 @@ const (
 	OpKill         Op = "kill"
 	OpDestroy      Op = "destroy"
 	OpSetLimits    Op = "set_limits"
-	OpSetAutostart Op = "set_autostart"
 	OpDistroConfig Op = "distro_config"
 	OpExec         Op = "exec"
 )
@@ -46,11 +45,10 @@ type Mock struct {
 }
 
 type mockContainer struct {
-	info      ContainerInfo
-	limits    Limits
-	autostart bool
-	mounts    []Mount
-	spec      CreateSpec
+	info   ContainerInfo
+	limits Limits
+	mounts []Mount
+	spec   CreateSpec
 }
 
 var _ ContainerBackend = (*Mock)(nil)
@@ -109,14 +107,6 @@ func (m *Mock) Limits(name core.ContainerName) (Limits, bool) {
 		return Limits{}, false
 	}
 	return c.limits, true
-}
-
-// Autostart returns the recorded autostart flag of a container.
-func (m *Mock) Autostart(name core.ContainerName) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	c, ok := m.containers[name.String()]
-	return ok && c.autostart
 }
 
 // Mounts returns the volume mounts a container was created with.
@@ -255,7 +245,7 @@ func (m *Mock) Create(ctx context.Context, spec CreateSpec) error {
 			Template:  spec.Template.String(),
 			GPU:       spec.GPU,
 		},
-		limits: spec.Limits, autostart: spec.Autostart, mounts: slices.Clone(spec.Mounts),
+		limits: spec.Limits, mounts: slices.Clone(spec.Mounts),
 		spec: spec,
 	}
 	return nil
@@ -343,21 +333,6 @@ func (m *Mock) SetLimits(ctx context.Context, name core.ContainerName, limits Li
 		return err
 	}
 	c.limits = limits
-	return nil
-}
-
-// SetAutostart records the autostart flag.
-func (m *Mock) SetAutostart(ctx context.Context, name core.ContainerName, autostart bool) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.begin(ctx, OpSetAutostart); err != nil {
-		return err
-	}
-	c, err := m.get(name)
-	if err != nil {
-		return err
-	}
-	c.autostart = autostart
 	return nil
 }
 

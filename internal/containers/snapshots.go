@@ -205,14 +205,9 @@ func (s *Service) Update(ctx context.Context, name core.ContainerName, req Updat
 			})
 		}
 	}
-	if a := req.Autostart; a != nil && *a != c.Autostart {
+	// Autostart is Arilbox metadata only (SPEC §5.3): the save step stores it.
+	if a := req.Autostart; a != nil {
 		next.Autostart = *a
-		was := c.Autostart
-		steps = append(steps, jobs.StepFunc{
-			StepID: "autostart", StepLabel: "Changing autostart",
-			RunFn:        func(ctx context.Context, jc *jobs.Ctx) error { return s.o.Backend.SetAutostart(ctx, name, *a) },
-			CompensateFn: func(ctx context.Context, jc *jobs.Ctx) error { return s.o.Backend.SetAutostart(ctx, name, was) },
-		})
 	}
 	if d := req.Description; d != nil {
 		next.Description = *d

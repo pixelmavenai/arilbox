@@ -195,7 +195,7 @@ lxc.cgroup2.memory.max = <bytes | max>
 lxc.cgroup2.memory.swap.max = <bytes>
 lxc.cgroup2.cpu.max = <cores×100000 | max> 100000
 lxc.cgroup2.pids.max = <n, default 4096>
-lxc.start.auto = <0|1>
+lxc.start.auto = 0                            # the daemon does autostart itself (below)
 lxc.log.file = <log_dir>/lxc/<name>.log
 lxc.log.level = INFO
 ```
@@ -206,6 +206,14 @@ mounts. These are kept, but only `.conf` files directly in `/usr/share/lxc/confi
 after create the daemon re-reads the config and fails (and cleans up) if any other include
 appears or if the idmap, AppArmor profile or nesting value changed. Includes are read from the
 saved config file itself, since liblxc expands them on load and does not report them as items.
+
+**Autostart** is Arilbox metadata, not LXC's: `lxc.start.auto` is always 0, so Debian's
+`lxc.service` never starts our containers (at boot it would run before the daemon has created the
+bridge). The daemon starts every stopped autostart container itself, as ordinary start jobs,
+after the bridge, storage and job runner are ready, skipping containers whose pool is
+unavailable. It does this once per host boot: it records the kernel's boot ID
+(`/proc/sys/kernel/random/boot_id`) in `<data_dir>/last-boot-id`, so a daemon restart or a
+package upgrade does not start containers a user has stopped.
 
 `nesting = true` (needed for Podman inside a container) sets `lxc.apparmor.allow_nesting = 1`
 and the required `lxc.mount.auto` entries.

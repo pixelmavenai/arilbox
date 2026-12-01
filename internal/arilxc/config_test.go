@@ -49,7 +49,6 @@ func TestRenderConfigGolden(t *testing.T) {
 		{"default", func(*ContainerConfig) {}},
 		{"limits", func(c *ContainerConfig) {
 			c.Limits = Limits{Cores: 4, MemoryMB: 8192, SwapMB: 1024, PidsMax: 2048}
-			c.Autostart = true
 		}},
 		{"one-core-min-memory", func(c *ContainerConfig) {
 			c.Limits = Limits{Cores: 1, MemoryMB: 64}

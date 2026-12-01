@@ -31,8 +31,6 @@ type ContainerBackend interface {
 	// saves them in its config for the next start. Disk quotas are not
 	// part of it: the root filesystem belongs to storage (SPEC §6.2).
 	SetLimits(ctx context.Context, name core.ContainerName, limits Limits) error
-	// SetAutostart sets whether the container starts with the host.
-	SetAutostart(ctx context.Context, name core.ContainerName, autostart bool) error
 	// Exec runs cmd (no shell) as root in a running container, feeding it
 	// stdin (nil: /dev/null; at most MaxExecStdin bytes), and returns its
 	// bounded output and exit code.
@@ -143,16 +141,15 @@ type Limits struct {
 // CreateSpec is a validated request to create a container. Volumes are handled
 // by the storage layer, not the container backend.
 type CreateSpec struct {
-	Name      core.ContainerName
-	Template  Template
-	Storage   string
-	Limits    Limits
-	Network   Network
-	GPU       bool
-	GPUs      []int // indices for NVIDIA_VISIBLE_DEVICES; empty means all
-	Nesting   bool
-	Autostart bool
-	Mounts    []Mount // data volumes, already created by storage
+	Name     core.ContainerName
+	Template Template
+	Storage  string
+	Limits   Limits
+	Network  Network
+	GPU      bool
+	GPUs     []int // indices for NVIDIA_VISIBLE_DEVICES; empty means all
+	Nesting  bool
+	Mounts   []Mount // data volumes, already created by storage
 	// Prepared, when set, means the root filesystem is already populated
 	// (a clone of a template, SPEC §5.5): nothing is downloaded and
 	// Template is not used; the distro config lines are written instead.

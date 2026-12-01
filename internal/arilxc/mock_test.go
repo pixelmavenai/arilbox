@@ -98,14 +98,13 @@ func TestMockNotFound(t *testing.T) {
 	name := mustName(t, "ghost")
 
 	calls := map[string]func() error{
-		"info":          func() error { _, err := m.Info(ctx, name); return err },
-		"start":         func() error { return m.Start(ctx, name) },
-		"stop":          func() error { return m.Stop(ctx, name, time.Second) },
-		"kill":          func() error { return m.Kill(ctx, name) },
-		"destroy":       func() error { return m.Destroy(ctx, name) },
-		"set_limits":    func() error { return m.SetLimits(ctx, name, arilxc.Limits{}) },
-		"set_autostart": func() error { return m.SetAutostart(ctx, name, true) },
-		"exec":          func() error { _, err := m.Exec(ctx, name, nil, nil); return err },
+		"info":       func() error { _, err := m.Info(ctx, name); return err },
+		"start":      func() error { return m.Start(ctx, name) },
+		"stop":       func() error { return m.Stop(ctx, name, time.Second) },
+		"kill":       func() error { return m.Kill(ctx, name) },
+		"destroy":    func() error { return m.Destroy(ctx, name) },
+		"set_limits": func() error { return m.SetLimits(ctx, name, arilxc.Limits{}) },
+		"exec":       func() error { _, err := m.Exec(ctx, name, nil, nil); return err },
 	}
 	for op, call := range calls {
 		t.Run(op, func(t *testing.T) {
@@ -116,26 +115,23 @@ func TestMockNotFound(t *testing.T) {
 	}
 }
 
-func TestMockLimitsAutostartMounts(t *testing.T) {
+func TestMockLimitsMounts(t *testing.T) {
 	ctx := context.Background()
 	m := arilxc.NewMock()
 	name := mustName(t, "web")
 	mp, _ := core.ParseMountPath("/srv/data")
 	mounts := []arilxc.Mount{{HostPath: "/v/web/data", Path: mp}}
-	if err := m.Create(ctx, arilxc.CreateSpec{Name: name, Mounts: mounts, Autostart: true}); err != nil {
+	if err := m.Create(ctx, arilxc.CreateSpec{Name: name, Mounts: mounts}); err != nil {
 		t.Fatal(err)
 	}
-	if !m.Autostart(name) || !slices.Equal(m.Mounts(name), mounts) {
-		t.Errorf("create: autostart=%v mounts=%v", m.Autostart(name), m.Mounts(name))
+	if !slices.Equal(m.Mounts(name), mounts) {
+		t.Errorf("create: mounts=%v", m.Mounts(name))
 	}
 	if err := m.SetLimits(ctx, name, arilxc.Limits{MemoryMB: 4096}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SetAutostart(ctx, name, false); err != nil {
-		t.Fatal(err)
-	}
-	if l, _ := m.Limits(name); l.MemoryMB != 4096 || m.Autostart(name) {
-		t.Errorf("after update: limits=%+v autostart=%v", l, m.Autostart(name))
+	if l, _ := m.Limits(name); l.MemoryMB != 4096 {
+		t.Errorf("after update: limits=%+v", l)
 	}
 }
 

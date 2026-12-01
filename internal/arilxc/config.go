@@ -103,15 +103,14 @@ type ConfigItem struct {
 // ContainerConfig is everything RenderConfig needs. All values come from
 // validated types or daemon configuration, never raw request text.
 type ContainerConfig struct {
-	Name      core.ContainerName
-	Limits    Limits
-	Bridge    string // from daemon config (validated there)
-	Autostart bool
-	LogFile   string // absolute path chosen by the daemon
-	Nesting   bool   // allow nested containers (Podman inside, SPEC §5.3)
-	GPU       bool   // NVIDIA hook (SPEC §10)
-	GPUs      []int  // GPU indices for NVIDIA_VISIBLE_DEVICES; empty means all
-	Mounts    []Mount
+	Name    core.ContainerName
+	Limits  Limits
+	Bridge  string // from daemon config (validated there)
+	LogFile string // absolute path chosen by the daemon
+	Nesting bool   // allow nested containers (Podman inside, SPEC §5.3)
+	GPU     bool   // NVIDIA hook (SPEC §10)
+	GPUs    []int  // GPU indices for NVIDIA_VISIBLE_DEVICES; empty means all
+	Mounts  []Mount
 }
 
 // NVIDIAHook is the LXC mount hook that injects the host's NVIDIA driver
@@ -229,10 +228,6 @@ func RenderConfig(c ContainerConfig) ([]ConfigItem, error) {
 		return nil, fmt.Errorf("%w: log file must be a clean absolute path", ErrInvalidConfig)
 	}
 
-	autostart := "0"
-	if c.Autostart {
-		autostart = "1"
-	}
 	idmap := fmt.Sprintf("0 %d %d", idmapHostStart, idmapCount)
 
 	items := []ConfigItem{
@@ -249,7 +244,10 @@ func RenderConfig(c ContainerConfig) ([]ConfigItem, error) {
 	}
 	items = append(items, limits...)
 	items = append(items,
-		ConfigItem{"lxc.start.auto", autostart},
+		// The daemon starts autostart containers itself once their bridge
+		// and storage are ready (SPEC §5.3), so LXC's own autostart
+		// (Debian's lxc.service) must leave them alone.
+		ConfigItem{"lxc.start.auto", "0"},
 		ConfigItem{"lxc.log.file", c.LogFile},
 		ConfigItem{"lxc.log.level", "INFO"},
 	)
