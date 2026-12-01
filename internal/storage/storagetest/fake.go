@@ -25,6 +25,8 @@ type Fake struct {
 	FailSnapshot, FailRollback error
 	// UsedGB is the rootfs usage per container; SetQuota below it fails.
 	UsedGB map[string]int
+	// FailSeal makes SealTemplate fail.
+	FailSeal error
 
 	ops       []string
 	datasets  map[string]bool
@@ -33,6 +35,8 @@ type Fake struct {
 	snapshots map[string][]storage.Snapshot // container -> oldest first
 	content   map[string]string             // container -> fake "data" (rolled back)
 	snapData  map[string]string             // container@snap -> data at snapshot time
+	templates map[string]string             // template -> sealed version ("" = not sealed)
+	clones    map[string]string             // container -> template it was cloned from
 	clock     time.Time
 }
 
@@ -42,6 +46,7 @@ func New() *Fake {
 		UsedGB: map[string]int{}, datasets: map[string]bool{}, quotas: map[string]int{},
 		volumes: map[string]map[string]int{}, snapshots: map[string][]storage.Snapshot{},
 		content: map[string]string{}, snapData: map[string]string{},
+		templates: map[string]string{}, clones: map[string]string{},
 		clock: time.Date(2026, 11, 30, 8, 0, 0, 0, time.UTC),
 	}
 }
@@ -321,5 +326,95 @@ func (f *Fake) Rollback(_ context.Context, _ string, name core.ContainerName, sn
 		f.snapshots[n] = f.snapshots[n][:i+1]
 	}
 	f.content[n] = f.snapData[n+"@"+snap.String()]
+	return nil
+}
+
+// Templates returns the templates and their sealed versions ("" while
+// being built).
+func (f *Fake) Templates() map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]string{}
+	for k, v := range f.templates {
+		out[k] = v
+	}
+	return out
+}
+
+// ClonedFrom returns the template a container was cloned from.
+func (f *Fake) ClonedFrom(name string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.clones[name]
+}
+
+// CreateTemplateFS records an unsealed template.
+func (f *Fake) CreateTemplateFS(_ context.Context, _ string, tpl core.ContainerName, mount string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.op("create-template:%s@%s", tpl, mount)
+	if _, ok := f.templates[tpl.String()]; ok {
+		return storage.ErrDatasetExists
+	}
+	f.templates[tpl.String()] = ""
+	return nil
+}
+
+// SealTemplate records the template's version.
+func (f *Fake) SealTemplate(_ context.Context, _ string, tpl core.ContainerName, version core.SnapshotName) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.op("seal-template:%s@%s", tpl, version)
+	if f.FailSeal != nil {
+		return f.FailSeal
+	}
+	if _, ok := f.templates[tpl.String()]; !ok {
+		return fmt.Errorf("%w: %s", storage.ErrTemplateNotFound, tpl)
+	}
+	f.templates[tpl.String()] = version.String()
+	return nil
+}
+
+// TemplateExists reports whether tpl@version is sealed.
+func (f *Fake) TemplateExists(_ context.Context, _ string, tpl core.ContainerName, version core.SnapshotName) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v, ok := f.templates[tpl.String()]
+	return ok && v == version.String() && v != "", nil
+}
+
+// DestroyTemplate removes a template; one with clones fails like ZFS.
+func (f *Fake) DestroyTemplate(_ context.Context, _ string, tpl core.ContainerName) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.templates[tpl.String()]; !ok {
+		return nil
+	}
+	for c, t := range f.clones {
+		if t == tpl.String() && f.datasets[c] {
+			return fmt.Errorf("template %s has dependent clones", tpl)
+		}
+	}
+	f.op("destroy-template:%s", tpl)
+	delete(f.templates, tpl.String())
+	return nil
+}
+
+// CloneContainerFS records a container dataset cloned from tpl@version.
+func (f *Fake) CloneContainerFS(_ context.Context, _ string, tpl core.ContainerName, version core.SnapshotName, name core.ContainerName, mount string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.op("clone:%s@%s->%s@%s", tpl, version, name, mount)
+	if f.FailCreate != nil {
+		return f.FailCreate
+	}
+	if v, ok := f.templates[tpl.String()]; !ok || v != version.String() {
+		return fmt.Errorf("%w: %s@%s", storage.ErrTemplateNotFound, tpl, version)
+	}
+	if f.datasets[name.String()] {
+		return storage.ErrDatasetExists
+	}
+	f.datasets[name.String()] = true
+	f.clones[name.String()] = tpl.String()
 	return nil
 }

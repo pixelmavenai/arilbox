@@ -260,3 +260,20 @@ func TestLimitItemsMatchRenderConfig(t *testing.T) {
 		t.Errorf("bad limits: %v", err)
 	}
 }
+
+func TestValidateDistroConfig(t *testing.T) {
+	if err := ValidateDistroConfig(MockDistroConfig()); err != nil {
+		t.Errorf("mock distro config rejected: %v", err)
+	}
+	for name, d := range map[string]DistroConfig{
+		"no includes":   {Arch: "linux64"},
+		"bad include":   {Includes: []string{"/etc/lxc/x.conf"}, Arch: "linux64"},
+		"arch newline":  {Includes: MockDistroConfig().Includes, Arch: "linux64\nlxc.include = /x"},
+		"arch empty":    {Includes: MockDistroConfig().Includes},
+		"arch too long": {Includes: MockDistroConfig().Includes, Arch: strings.Repeat("a", 17)},
+	} {
+		if err := ValidateDistroConfig(d); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

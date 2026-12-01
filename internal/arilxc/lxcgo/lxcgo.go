@@ -248,9 +248,17 @@ func lxcArch() (string, error) {
 // rendered config, including the ID mapping, is set before the root
 // filesystem is created so files are unpacked with shifted ownership.
 // On failure, anything LXC left behind is destroyed.
+//
+// With spec.Prepared the root filesystem is already populated (a template
+// clone): the config is written as the download template would leave it
+// (our items, then the distro's includes and lxc.arch) and nothing runs.
 func (b *Backend) Create(ctx context.Context, spec arilxc.CreateSpec) (err error) {
-	tpl, err := arilxc.ParseTemplate(spec.Template.Distro, spec.Template.Release)
-	if err != nil {
+	var tpl arilxc.Template
+	if spec.Prepared != nil {
+		if err := arilxc.ValidateDistroConfig(*spec.Prepared); err != nil {
+			return err
+		}
+	} else if tpl, err = arilxc.ParseTemplate(spec.Template.Distro, spec.Template.Release); err != nil {
 		return err
 	}
 	arch, err := lxcArch()
@@ -301,6 +309,24 @@ func (b *Backend) Create(ctx context.Context, spec arilxc.CreateSpec) (err error
 		return err
 	}
 
+	if spec.Prepared != nil {
+		b.log.InfoContext(ctx, "defining container on a prepared root filesystem", slog.String("name", spec.Name.String()))
+		extra := []arilxc.ConfigItem{{Key: "lxc.rootfs.path", Value: "dir:" + b.RootfsPath(spec.Name)}}
+		for _, inc := range spec.Prepared.Includes {
+			extra = append(extra, arilxc.ConfigItem{Key: "lxc.include", Value: inc})
+		}
+		extra = append(extra, arilxc.ConfigItem{Key: "lxc.arch", Value: spec.Prepared.Arch})
+		for _, it := range extra {
+			if err := c.SetConfigItem(it.Key, it.Value); err != nil {
+				return fmt.Errorf("create %s: set %s: %w", spec.Name, it.Key, err)
+			}
+		}
+		if err := c.SaveConfigFile(c.ConfigFileName()); err != nil {
+			return fmt.Errorf("create %s: save config: %w", spec.Name, err)
+		}
+		return b.verifyConfig(ctx, spec.Name, spec.Nesting)
+	}
+
 	b.log.InfoContext(ctx, "creating container", slog.String("name", spec.Name.String()), slog.String("template", tpl.String()))
 	if err := c.Create(lxc.TemplateOptions{
 		Template: "download",
@@ -312,6 +338,28 @@ func (b *Backend) Create(ctx context.Context, spec arilxc.CreateSpec) (err error
 		return fmt.Errorf("create %s: %w: %w", spec.Name, arilxc.ErrTemplateDownload, err)
 	}
 	return b.verifyConfig(ctx, spec.Name, spec.Nesting)
+}
+
+// DistroConfig reads the lxc.include lines (from the saved file, since
+// liblxc expands them on load) and lxc.arch of a defined container.
+func (b *Backend) DistroConfig(ctx context.Context, name core.ContainerName) (arilxc.DistroConfig, error) {
+	c, err := b.openDefined(ctx, name)
+	if err != nil {
+		return arilxc.DistroConfig{}, err
+	}
+	defer release(c)
+	data, err := os.ReadFile(c.ConfigFileName())
+	if err != nil {
+		return arilxc.DistroConfig{}, fmt.Errorf("distro config of %s: %w", name, err)
+	}
+	d := arilxc.DistroConfig{Includes: arilxc.ConfigIncludes(data)}
+	if v := c.ConfigItem("lxc.arch"); len(v) == 1 {
+		d.Arch = strings.TrimSpace(v[0])
+	}
+	if err := arilxc.ValidateDistroConfig(d); err != nil {
+		return arilxc.DistroConfig{}, fmt.Errorf("distro config of %s: %w", name, err)
+	}
+	return d, nil
 }
 
 // verifyConfig re-reads the saved config with a fresh handle and checks the

@@ -37,6 +37,9 @@ type ContainerBackend interface {
 	// stdin (nil: /dev/null; at most MaxExecStdin bytes), and returns its
 	// bounded output and exit code.
 	Exec(ctx context.Context, name core.ContainerName, cmd []string, stdin []byte) (ExecOutput, error)
+	// DistroConfig returns the distro config lines of a defined container
+	// (see CreateSpec.Prepared).
+	DistroConfig(ctx context.Context, name core.ContainerName) (DistroConfig, error)
 	// Console starts an interactive login shell as root in a running
 	// container on a new pseudo-terminal of the given size. Closing the
 	// Console ends the shell. A stopped container is ErrWrongState.
@@ -150,6 +153,18 @@ type CreateSpec struct {
 	Nesting   bool
 	Autostart bool
 	Mounts    []Mount // data volumes, already created by storage
+	// Prepared, when set, means the root filesystem is already populated
+	// (a clone of a template, SPEC §5.5): nothing is downloaded and
+	// Template is not used; the distro config lines are written instead.
+	Prepared *DistroConfig
+}
+
+// DistroConfig is the distribution part of a container's LXC config that
+// the download template writes: its lxc.include lines and lxc.arch. It is
+// read from a template's builder and replayed for containers cloned from it.
+type DistroConfig struct {
+	Includes []string `json:"includes"` // each must pass CheckIncludes
+	Arch     string   `json:"arch"`
 }
 
 // MaxExecStdin bounds the stdin given to Exec.

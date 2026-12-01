@@ -137,8 +137,8 @@ func (m *Manager) exists(ctx context.Context, ds string) (bool, error) {
 }
 
 // EnsureRoots prepares every pool: dir pools get their directory; ZFS pools
-// get their root dataset, <root>/containers and <root>/volumes (both
-// canmount=off) if missing.
+// get their root dataset, <root>/containers, <root>/volumes and
+// <root>/templates (all canmount=off) if missing.
 // It never creates or imports a zpool.
 func (m *Manager) EnsureRoots(ctx context.Context) error {
 	for _, p := range m.pools {
@@ -159,7 +159,12 @@ func (m *Manager) EnsureRoots(ctx context.Context) error {
 			for _, step := range []struct {
 				ds    string
 				props []string
-			}{{p.Dataset, nil}, {ContainersRoot(p), []string{"canmount=off"}}, {VolumesRoot(p), []string{"canmount=off"}}} {
+			}{
+				{p.Dataset, nil},
+				{ContainersRoot(p), []string{"canmount=off"}},
+				{VolumesRoot(p), []string{"canmount=off"}},
+				{TemplatesRoot(p), []string{"canmount=off"}},
+			} {
 				ok, err := m.exists(ctx, step.ds)
 				if err != nil {
 					return fmt.Errorf("pool %s: %w", p.Name, err)
@@ -186,8 +191,8 @@ func (m *Manager) CreateContainerFS(ctx context.Context, poolName string, name c
 	if name.IsZero() {
 		return fmt.Errorf("%w: empty container name", core.ErrInvalidName)
 	}
-	if !filepath.IsAbs(mountpoint) || filepath.Clean(mountpoint) != mountpoint || strings.ContainsAny(mountpoint, " \n\r\x00,") {
-		return fmt.Errorf("create container dataset: bad mountpoint %q", mountpoint)
+	if err := checkMountpoint(mountpoint); err != nil {
+		return fmt.Errorf("create container dataset: %w", err)
 	}
 	p := m.pools[poolName]
 	ds := ContainerDataset(p, name)

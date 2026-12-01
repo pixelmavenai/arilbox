@@ -229,8 +229,25 @@ Limits can be changed on running containers where the kernel allows it.
   `almalinux/10`, `alpine/edge`. The API names releases by version; the image server lists Debian
   and Ubuntu by codename, so `debian/13` is fetched as `trixie` and `ubuntu/24.04` as `noble`.
 - Downloaded images are cached by LXC.
-- Platform-built template `app-runner-debian13` (Debian 13 + Podman + nesting enabled) is used by the
-  app catalog. Built with `distrobuilder` from `packaging/templates/app-runner.yaml`.
+- Platform-built template `app-runner-debian13-v1` (Debian 13 + Podman + NVIDIA container toolkit)
+  is used by the app catalog (decided in M5; replaces the earlier distrobuilder plan, which needed
+  `debootstrap` on the host). The daemon builds it itself, once, the first time an app is
+  installed (job step `ensure_template`, or job `template.build`):
+  1. a dataset `<pool>/templates/<name>` is mounted as the rootfs of a builder container
+     `arilbox-build-<name>` (names with that prefix are reserved), created from `debian/13`
+     with nesting;
+  2. the builder is started and provisioned with commands run inside it (no shell): `apt-get`
+     installs `podman`, `curl`, `ca-certificates` and, from NVIDIA's repository,
+     `nvidia-container-toolkit-base`; a unit `arilbox-cdi.service` generates
+     `/run/cdi/nvidia.yaml` at boot when `/dev/nvidia0` exists; package lists, `machine-id`
+     and `/etc/hostname` are cleared so every clone gets its own identity;
+  3. the builder is stopped, its distro config lines (`lxc.include`, `lxc.arch`) are recorded
+     in the `templates` table, the dataset is snapshotted `@sealed` and unmounted, and the
+     builder definition is removed.
+  App containers are `zfs clone`s of `<name>@sealed` (seconds, little space); their LXC config is
+  rendered as usual plus the recorded distro lines, with nothing downloaded. A failed build
+  removes the builder and the dataset; one interrupted by a restart is cleaned up by the next
+  build. A changed template gets a new version suffix, so existing clones keep their origin.
 
 ---
 
@@ -258,6 +275,7 @@ path = "/var/lib/arilbox/storage"
 rpool/arilbox/containers                 # canmount=off parent, created at startup if missing
 rpool/arilbox/containers/<name>          # container rootfs, mountpoint=/var/lib/lxc/<name>/rootfs
 rpool/arilbox/volumes/<name>/<volume>    # data volumes, mounted into containers (M4)
+rpool/arilbox/templates/<template>       # prepared templates, snapshot @sealed (M5, §5.5)
 ```
 
 - Arilbox creates and destroys the rootfs dataset itself (`zfs create -o mountpoint=…`); LXC

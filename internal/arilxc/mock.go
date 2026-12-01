@@ -25,6 +25,7 @@ const (
 	OpDestroy      Op = "destroy"
 	OpSetLimits    Op = "set_limits"
 	OpSetAutostart Op = "set_autostart"
+	OpDistroConfig Op = "distro_config"
 	OpExec         Op = "exec"
 )
 
@@ -128,6 +129,34 @@ func (m *Mock) Mounts(name core.ContainerName) []Mount {
 	return nil
 }
 
+// DistroConfig returns the Debian distro config the download template writes.
+func (m *Mock) DistroConfig(ctx context.Context, name core.ContainerName) (DistroConfig, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.begin(ctx, OpDistroConfig); err != nil {
+		return DistroConfig{}, err
+	}
+	if _, err := m.get(name); err != nil {
+		return DistroConfig{}, err
+	}
+	return MockDistroConfig(), nil
+}
+
+// MockDistroConfig is what Mock.DistroConfig returns.
+func MockDistroConfig() DistroConfig {
+	return DistroConfig{
+		Includes: []string{IncludeDir + "/debian.common.conf", IncludeDir + "/debian.userns.conf"},
+		Arch:     "linux64",
+	}
+}
+
+// SetExec replaces the function that answers Exec calls.
+func (m *Mock) SetExec(f ExecFunc) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.exec = f
+}
+
 // CreatedSpec returns the spec a container was created with (for tests).
 func (m *Mock) CreatedSpec(name core.ContainerName) (CreateSpec, bool) {
 	m.mu.Lock()
@@ -210,6 +239,11 @@ func (m *Mock) Create(ctx context.Context, spec CreateSpec) error {
 	}
 	if _, ok := m.containers[spec.Name.String()]; ok {
 		return fmt.Errorf("%w: %s", ErrExists, spec.Name)
+	}
+	if spec.Prepared != nil {
+		if err := ValidateDistroConfig(*spec.Prepared); err != nil {
+			return err
+		}
 	}
 	m.containers[spec.Name.String()] = &mockContainer{
 		info: ContainerInfo{

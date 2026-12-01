@@ -67,6 +67,12 @@ type Storage interface {
 	DeleteSnapshot(ctx context.Context, pool string, name core.ContainerName, snap core.SnapshotName) error
 	NewerSnapshots(ctx context.Context, pool string, name core.ContainerName, snap core.SnapshotName) ([]string, error)
 	Rollback(ctx context.Context, pool string, name core.ContainerName, snap core.SnapshotName, discardNewer bool) error
+
+	CreateTemplateFS(ctx context.Context, pool string, tpl core.ContainerName, mountpoint string) error
+	SealTemplate(ctx context.Context, pool string, tpl core.ContainerName, version core.SnapshotName) error
+	TemplateExists(ctx context.Context, pool string, tpl core.ContainerName, version core.SnapshotName) (bool, error)
+	DestroyTemplate(ctx context.Context, pool string, tpl core.ContainerName) error
+	CloneContainerFS(ctx context.Context, pool string, tpl core.ContainerName, version core.SnapshotName, name core.ContainerName, mountpoint string) error
 }
 
 // Runner is what the service needs from the job runner.
@@ -98,7 +104,8 @@ type Options struct {
 
 // Service implements container operations.
 type Service struct {
-	o Options
+	o       Options
+	tplLock chan struct{} // serializes template builds; held by sending
 }
 
 // New returns a Service.
@@ -109,7 +116,7 @@ func New(o Options) *Service {
 	if o.Now == nil {
 		o.Now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Service{o: o}
+	return &Service{o: o, tplLock: make(chan struct{}, 1)}
 }
 
 // Container is a managed container: runtime state merged with metadata.
@@ -286,6 +293,16 @@ type CreateRequest struct {
 	Autostart   bool
 	Volumes     []VolumeRequest
 	Description string
+	// Base, when set, clones the container from a prepared template
+	// instead of downloading Distro/Release (internal use: apps).
+	Base *Base
+}
+
+// Base is a sealed template version to clone a container from (SPEC §5.5).
+type Base struct {
+	Template core.ContainerName
+	Version  core.SnapshotName
+	Distro   arilxc.DistroConfig
 }
 
 // VolumeRequest is one data volume to create (or adopt) with a container.
@@ -351,48 +368,79 @@ func invalid(format string, args ...any) error {
 // A volume kept from an earlier container with this name is adopted with
 // its data; undoing a failed create removes only volumes it created.
 func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error) {
-	if req.Name.IsZero() {
-		return "", invalid("name is required")
+	if req.Base != nil {
+		return "", invalid("base templates are for apps only")
 	}
-	if err := s.checkGPU(ctx, req.GPU, req.GPUs); err != nil {
-		return "", err
-	}
-	if err := validateVolumes(req.Volumes); err != nil {
-		return "", err
-	}
-	distro, release := req.Distro, req.Release
-	if distro == "" && release == "" {
-		distro, release = s.o.DefaultTpl.Distro, s.o.DefaultTpl.Release
-	}
-	tpl, err := arilxc.ParseTemplate(distro, release)
+	steps, err := s.CreateSteps(ctx, req)
 	if err != nil {
 		return "", err
+	}
+	return s.o.Jobs.Submit(ctx, jobs.Spec{Kind: KindCreate, Target: req.Name.String(), Steps: steps})
+}
+
+// CreateSteps validates req, checks for conflicts and returns the create
+// steps (see Create) for use in a larger job such as an app install. The
+// caller's job must target req.Name. With req.Base, create_dataset clones
+// the template and create_rootfs only defines the container.
+func (s *Service) CreateSteps(ctx context.Context, req CreateRequest) ([]jobs.Step, error) {
+	if req.Name.IsZero() {
+		return nil, invalid("name is required")
+	}
+	if strings.HasPrefix(req.Name.String(), BuilderPrefix) {
+		return nil, fmt.Errorf("%w: names starting with %q are reserved for template builders", core.ErrInvalidName, BuilderPrefix)
+	}
+	if err := s.checkGPU(ctx, req.GPU, req.GPUs); err != nil {
+		return nil, err
+	}
+	if err := validateVolumes(req.Volumes); err != nil {
+		return nil, err
+	}
+	var tpl arilxc.Template
+	tplName := ""
+	if req.Base != nil {
+		if req.Base.Template.IsZero() || req.Base.Version.String() == "" {
+			return nil, invalid("base template and version are required")
+		}
+		if err := arilxc.ValidateDistroConfig(req.Base.Distro); err != nil {
+			return nil, err
+		}
+		tplName = req.Base.Template.String()
+	} else {
+		distro, release := req.Distro, req.Release
+		if distro == "" && release == "" {
+			distro, release = s.o.DefaultTpl.Distro, s.o.DefaultTpl.Release
+		}
+		var err error
+		if tpl, err = arilxc.ParseTemplate(distro, release); err != nil {
+			return nil, err
+		}
+		tplName = tpl.String()
 	}
 	pool := req.Storage
 	if pool == "" {
 		pool = s.o.DefaultStorage
 	}
 	if pool == "" {
-		return "", invalid("storage is required (no default pool configured)")
+		return nil, invalid("storage is required (no default pool configured)")
 	}
 	if err := s.o.Storage.CanHostContainers(pool); err != nil {
-		return "", err
+		return nil, err
 	}
 	if err := arilxc.ValidateLimits(req.Limits); err != nil {
-		return "", err
+		return nil, err
 	}
 	if req.Bridge != "" && req.Bridge != s.o.Bridge {
-		return "", invalid("network.bridge must be %q (other bridges are not supported yet)", s.o.Bridge)
+		return nil, invalid("network.bridge must be %q (other bridges are not supported yet)", s.o.Bridge)
 	}
 	if req.NetworkMode != "" && req.NetworkMode != "dhcp" {
-		return "", invalid("network.mode must be \"dhcp\"")
+		return nil, invalid("network.mode must be \"dhcp\"")
 	}
 	if len(req.Description) > 1024 {
-		return "", invalid("description is longer than 1024 characters")
+		return nil, invalid("description is longer than 1024 characters")
 	}
 
 	if err := s.checkFree(ctx, req.Name, pool); err != nil {
-		return "", err
+		return nil, err
 	}
 
 	name := req.Name
@@ -414,8 +462,14 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error)
 		Autostart: req.Autostart,
 		Mounts:    mounts,
 	}
+	if req.Base != nil {
+		d := req.Base.Distro
+		d.Includes = slices.Clone(d.Includes)
+		spec.Prepared = &d
+	}
+	base := req.Base
 	rec := Record{
-		Name: req.Name.String(), Storage: pool, Template: tpl.String(), Limits: req.Limits,
+		Name: req.Name.String(), Storage: pool, Template: tplName, Limits: req.Limits,
 		Bridge: s.o.Bridge, GPU: req.GPU, GPUs: slices.Clone(req.GPUs), Nesting: req.Nesting,
 		Autostart: req.Autostart, Description: req.Description, Volumes: volRecs,
 	}
@@ -425,7 +479,12 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error)
 		jobs.StepFunc{
 			StepID: "create_dataset", StepLabel: "Creating storage",
 			RunFn: func(ctx context.Context, jc *jobs.Ctx) error {
-				if err := s.o.Storage.CreateContainerFS(ctx, pool, name, s.o.RootfsPath(name)); err != nil {
+				if base != nil {
+					jc.Logf("Cloning template %s@%s", base.Template, base.Version)
+					if err := s.o.Storage.CloneContainerFS(ctx, pool, base.Template, base.Version, name, s.o.RootfsPath(name)); err != nil {
+						return err
+					}
+				} else if err := s.o.Storage.CreateContainerFS(ctx, pool, name, s.o.RootfsPath(name)); err != nil {
 					return err
 				}
 				if gb := req.Limits.DiskGB; gb > 0 {
@@ -472,7 +531,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error)
 		jobs.StepFunc{
 			StepID: "create_rootfs", StepLabel: "Downloading template and creating container",
 			RunFn: func(ctx context.Context, jc *jobs.Ctx) error {
-				jc.Logf("Template %s (the first download can take a few minutes)", tpl)
+				if base == nil {
+					jc.Logf("Template %s (the first download can take a few minutes)", tpl)
+				}
 				if err := s.o.Backend.Create(ctx, spec); err != nil {
 					s.logTail(jc, name)
 					if errors.Is(err, arilxc.ErrTemplateDownload) {
@@ -495,7 +556,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (string, error)
 			},
 		},
 	}
-	return s.o.Jobs.Submit(ctx, jobs.Spec{Kind: KindCreate, Target: name.String(), Steps: steps})
+	return steps, nil
 }
 
 // checkFree returns ErrExists if the name is taken by a managed container, by

@@ -92,6 +92,8 @@ func TestEnsureRootsCreatesMissing(t *testing.T) {
 		{"create", "-p", "-o", "canmount=off", "--", "tank/arilbox/containers"},
 		{"list", "-H", "-o", "name", "--", "tank/arilbox/volumes"},
 		{"create", "-p", "-o", "canmount=off", "--", "tank/arilbox/volumes"},
+		{"list", "-H", "-o", "name", "--", "tank/arilbox/templates"},
+		{"create", "-p", "-o", "canmount=off", "--", "tank/arilbox/templates"},
 	}
 	if diff := cmp.Diff(want, args(rec)); diff != "" {
 		t.Errorf("zfs calls (-want +got):\n%s", diff)
@@ -99,7 +101,7 @@ func TestEnsureRootsCreatesMissing(t *testing.T) {
 }
 
 func TestEnsureRootsExistingDoesNothing(t *testing.T) {
-	rec := fakeZFS("tank", "tank/arilbox", "tank/arilbox/containers", "tank/arilbox/volumes")
+	rec := fakeZFS("tank", "tank/arilbox", "tank/arilbox/containers", "tank/arilbox/volumes", "tank/arilbox/templates")
 	if err := New(rec, []core.StorageConfig{zfsPool}).EnsureRoots(context.Background()); err != nil {
 		t.Fatal(err)
 	}

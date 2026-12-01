@@ -129,11 +129,16 @@ func LeftoverContainers() []string {
 	return out
 }
 
-// LeftoverDatasets lists rootfs and volume datasets under TestDataset whose
-// container name has ItPrefix (only the per-container level).
+// datasetRoots are the per-name dataset roots below TestDataset.
+func datasetRoots() []string {
+	return []string{TestDataset + "/containers", TestDataset + "/volumes", TestDataset + "/templates"}
+}
+
+// LeftoverDatasets lists rootfs, volume and template datasets under
+// TestDataset whose name has ItPrefix (only the per-name level).
 func LeftoverDatasets() []string {
 	var res []string
-	for _, root := range []string{TestDataset + "/containers", TestDataset + "/volumes"} {
+	for _, root := range datasetRoots() {
 		out, err := Run(execx.Zfs, "list", "-H", "-o", "name", "-d", "1", "-r", "--", root)
 		if err != nil {
 			continue
@@ -149,22 +154,25 @@ func LeftoverDatasets() []string {
 
 // leftoverName returns the container name of a leftover dataset.
 func leftoverName(ds string) string {
-	for _, root := range []string{TestDataset + "/containers/", TestDataset + "/volumes/"} {
-		if n, ok := strings.CutPrefix(ds, root); ok {
+	for _, root := range datasetRoots() {
+		if n, ok := strings.CutPrefix(ds, root+"/"); ok {
 			return n
 		}
 	}
 	return ""
 }
 
-// DestroyEverything removes a test container completely: kill, destroy its
-// dataset, recreate an empty rootfs dir and destroy the LXC definition.
-// Missing pieces are fine. Errors are returned, not fatal.
+// DestroyEverything removes a test container (or template builder)
+// completely: kill, destroy its datasets (rootfs, volumes, a template of
+// that name), recreate an empty rootfs dir and destroy the LXC definition.
+// Missing pieces are fine. Errors are returned, not fatal. A template with
+// clones can only go after the clones.
 func DestroyEverything(name string) error {
 	MustBeTestName(name)
 	var errs []error
 	ds := TestDataset + "/containers/" + name
 	vols := TestDataset + "/volumes/" + name
+	tpl := TestDataset + "/templates/" + name
 	c, err := lxc.NewContainer(name, lxc.DefaultConfigPath())
 	if err != nil {
 		return err
@@ -175,7 +183,7 @@ func DestroyEverything(name string) error {
 			errs = append(errs, fmt.Errorf("stop %s: %w", name, err))
 		}
 	}
-	for _, d := range []string{ds, vols} {
+	for _, d := range []string{ds, vols, tpl} {
 		if _, err := Run(execx.Zfs, "list", "-H", "--", d); err == nil {
 			if _, err := Run(execx.Zfs, "destroy", "-r", "--", d); err != nil {
 				errs = append(errs, fmt.Errorf("zfs destroy %s: %w", d, err))
@@ -202,10 +210,15 @@ func CleanLeftovers(t *testing.T) {
 	for _, ds := range LeftoverDatasets() {
 		seen[leftoverName(ds)] = true
 	}
-	for n := range seen {
-		t.Logf("removing leftover from an earlier run: %s", n)
-		if err := DestroyEverything(n); err != nil {
-			t.Logf("leftover cleanup of %s: %v", n, err)
+	// Two passes: a template can only be destroyed after its clones.
+	for pass := 1; pass <= 2 && len(seen) > 0; pass++ {
+		for n := range seen {
+			t.Logf("removing leftover from an earlier run: %s", n)
+			if err := DestroyEverything(n); err != nil {
+				t.Logf("leftover cleanup of %s (pass %d): %v", n, pass, err)
+				continue
+			}
+			delete(seen, n)
 		}
 	}
 }

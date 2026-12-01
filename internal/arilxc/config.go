@@ -313,3 +313,20 @@ func CheckIncludes(values []string) error {
 	}
 	return nil
 }
+
+var archRe = regexp.MustCompile(`^[a-z0-9_]{1,16}$`)
+
+// ValidateDistroConfig checks replayed distro config lines: includes only
+// from IncludeDir and a plain architecture name.
+func ValidateDistroConfig(d DistroConfig) error {
+	if len(d.Includes) == 0 {
+		return fmt.Errorf("%w: distro config has no includes", ErrInvalidConfig)
+	}
+	if err := CheckIncludes(d.Includes); err != nil {
+		return err
+	}
+	if !archRe.MatchString(d.Arch) {
+		return fmt.Errorf("%w: architecture %q", ErrInvalidConfig, d.Arch)
+	}
+	return nil
+}

@@ -48,7 +48,7 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	gpu := new(atomic.Bool)
 	svc := containers.New(containers.Options{
 		GPUAvailable: func(context.Context) bool { return gpu.Load() },
-		Backend: mock, Storage: fake, Jobs: runner, Store: containers.NewStore(conn),
+		Backend:      mock, Storage: fake, Jobs: runner, Store: containers.NewStore(conn),
 		Bridge: "arilbox0", DefaultStorage: "local-zfs", DefaultTpl: arilxc.Template{Distro: "debian", Release: "13"},
 		RootfsPath: func(n core.ContainerName) string { return "/var/lib/lxc/" + n.String() + "/rootfs" },
 	})
