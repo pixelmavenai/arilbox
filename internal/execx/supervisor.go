@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"syscall"
 	"time"
 )
 
@@ -17,6 +18,8 @@ type Supervisor struct {
 	log        *slog.Logger
 	minBackoff time.Duration
 	maxBackoff time.Duration
+	procRoot   string                                  // "/proc"; tests may point elsewhere
+	signal     func(pid int, sig syscall.Signal) error // syscall.Kill; tests may replace it
 }
 
 // NewSupervisor returns a Supervisor for program with fixed args.
@@ -28,13 +31,17 @@ func NewSupervisor(r *Real, p Program, args []string, log *slog.Logger) *Supervi
 		log:        log,
 		minBackoff: time.Second,
 		maxBackoff: 30 * time.Second,
+		procRoot:   "/proc",
+		signal:     syscall.Kill,
 	}
 }
 
-// Run starts the program and blocks until ctx is cancelled. A child that
-// stays up for over a minute resets the backoff. Run returns an error only if
+// Run starts the program and blocks until ctx is cancelled. Leftover copies
+// of the program with the same arguments are stopped first (see killStale).
+// A child that stays up for over a minute resets the backoff. Run returns an error only if
 // the program cannot be started at all on the first attempt.
 func (s *Supervisor) Run(ctx context.Context) error {
+	s.killStale(ctx)
 	backoff := s.minBackoff
 	first := true
 	for {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -258,4 +259,84 @@ func (a *atomicWriter) String() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.w.String()
+}
+
+// startHelper starts the helper binary in "sleep" mode with args, as a
+// leftover from an earlier daemon would be, and reaps it when it exits.
+func startHelper(t *testing.T, args []string) (*exec.Cmd, <-chan struct{}) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, args...)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-done })
+	return cmd, done
+}
+
+func TestSupervisorStopsLeftoverCopy(t *testing.T) {
+	args := helperSpec("sleep", "--interface=arilbox-test-stale").Args
+	_, leftover := startHelper(t, args)
+	// Same program, other arguments (like Debian's lxcbr0 dnsmasq): untouched.
+	_, other := startHelper(t, helperSpec("sleep", "--interface=lxcbr0").Args)
+
+	s := NewSupervisor(helperRunner(t), Zfs, args, slog.New(slog.DiscardHandler))
+	// The leftover must be gone before the supervisor's own child starts.
+	deadline := time.Now().Add(10 * time.Second)
+	for len(s.findStale(s.runner.paths[Zfs])) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond) // the helper's /proc entry appears after exec
+	}
+	s.killStale(context.Background())
+	select {
+	case <-leftover:
+	case <-time.After(10 * time.Second):
+		t.Fatal("leftover copy still runs")
+	}
+	select {
+	case <-other:
+		t.Fatal("process with other arguments was stopped")
+	default:
+	}
+}
+
+func TestSupervisorStaleMatching(t *testing.T) {
+	root := t.TempDir()
+	write := func(pid, cmdline string) {
+		if err := os.MkdirAll(root+"/"+pid, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(root+"/"+pid+"/cmdline", []byte(cmdline), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"--keep-in-foreground", "--interface=arilbox0"}
+	write("100", "/usr/sbin/dnsmasq\x00--keep-in-foreground\x00--interface=arilbox0\x00")
+	write("101", "dnsmasq\x00--keep-in-foreground\x00--interface=arilbox0\x00")
+	write("102", "/usr/sbin/dnsmasq\x00--keep-in-foreground\x00--interface=lxcbr0\x00")
+	write("103", "/usr/sbin/dnsmasq\x00--keep-in-foreground\x00--interface=arilbox0\x00--extra\x00")
+	write("104", "/usr/sbin/dnsmasq\x00--keep-in-foreground\x00")
+	write("105", "/usr/bin/other\x00--keep-in-foreground\x00--interface=arilbox0\x00")
+	write("106", "") // zombie
+	write("self", "/usr/sbin/dnsmasq\x00--keep-in-foreground\x00--interface=arilbox0\x00")
+
+	s := NewSupervisor(NewReal(Paths{Dnsmasq: "/usr/sbin/dnsmasq"}), Dnsmasq, args, slog.New(slog.DiscardHandler))
+	s.procRoot = root
+	var sent []string
+	s.signal = func(pid int, sig syscall.Signal) error {
+		sent = append(sent, fmt.Sprintf("%d:%s", pid, sig))
+		if err := os.WriteFile(fmt.Sprintf("%s/%d/cmdline", root, pid), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}
+	s.killStale(context.Background())
+	want := []string{"100:terminated", "101:terminated"}
+	if !slices.Equal(sent, want) {
+		t.Errorf("signals = %v, want %v", sent, want)
+	}
 }
