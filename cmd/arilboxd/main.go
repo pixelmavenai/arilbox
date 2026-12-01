@@ -269,6 +269,15 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 		dhcpErr = network.RunDHCP(ctx, run)
 		cancel()
 	})
+	// The listener is open, so systemd may consider the service started
+	// (Type=notify); then tell it when shutdown begins.
+	if err := sdNotify("READY=1"); err != nil {
+		log.Warn("systemd notification failed", slog.Any("error", err))
+	}
+	wg.Go(func() {
+		<-ctx.Done()
+		_ = sdNotify("STOPPING=1")
+	})
 	serveErr := serve(ctx, log, ln, tlsCfg, handler)
 	cancel()
 	wg.Wait()
