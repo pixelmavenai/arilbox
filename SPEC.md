@@ -938,6 +938,8 @@ All unit and API tests run with the race detector (`go test -race ./...`).
 2. ~~Frontend framework~~: decided in M3: Svelte 5 + Vite + TypeScript, xterm.js for the console,
    built with Debian 13's Node 20.
 3. Backup target formats for M6 (restic repository vs ZFS send streams).
-4. Licensing of the platform itself (e.g. Apache-2.0 vs AGPL-3.0). liblxc is LGPL-2.1+ and linked
-   dynamically; check go-lxc's license terms for statically compiled Go binaries before choosing a
-   closed-source license. Cloud Hypervisor is Apache-2.0/BSD.
+4. ~~Licensing~~: decided for v1.0: **AGPL-3.0-only** (`LICENSE`). go-lxc is LGPL-2.1 with an
+   explicit exception for static and dynamic linking, liblxc (LGPL-2.1+) is linked dynamically,
+   and every other shipped component is under a permissive license; the package lists them all
+   in `/usr/share/doc/arilbox/THIRD-PARTY-LICENSES.gz`. The web UI's Settings page shows the
+   version, the license and the source link (AGPL §13).

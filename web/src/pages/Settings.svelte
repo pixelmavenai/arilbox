@@ -8,6 +8,17 @@
   let error = $state('');
   let done = $state(false);
   let busy = $state(false);
+  let version = $state('');
+
+  // AGPL-3.0 §13: users reaching Arilbox over the network are offered its source.
+  const sourceURL = 'https://github.com/pixelmavenai/arilbox';
+
+  $effect(() => {
+    api.host().then(
+      (h) => (version = h.platform_version),
+      () => {},
+    );
+  });
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -57,7 +68,23 @@
   <button type="submit" class="primary" disabled={busy}>{t('settings.submit')}</button>
 </form>
 
+<section class="card narrow about">
+  <h2>{t('settings.about')}</h2>
+  <dl class="facts">
+    <dt>{t('settings.version')}</dt>
+    <dd><code>{version}</code></dd>
+    <dt>{t('settings.license')}</dt>
+    <dd>{t('settings.licenseValue')}</dd>
+    <dt>{t('settings.source')}</dt>
+    <dd><a href={sourceURL} target="_blank" rel="noopener noreferrer">{sourceURL}</a></dd>
+  </dl>
+  <p class="help">{t('settings.licenseHelp')}</p>
+</section>
+
 <style>
+  .about {
+    margin-block-start: 1rem;
+  }
   .narrow {
     max-inline-size: 28rem;
   }
