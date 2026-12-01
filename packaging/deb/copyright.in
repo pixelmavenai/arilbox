@@ -1,0 +1,25 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Arilbox
+Upstream-Contact: https://github.com/pixelmavenai/arilbox/issues
+Source: https://github.com/pixelmavenai/arilbox
+
+Files: *
+Copyright: 2026 pixelmavenai
+License: AGPL-3.0-only
+Comment: The arilboxd binary also contains third-party Go modules and the Go
+ standard library, and its web UI contains third-party npm packages. Their
+ names, versions and full license texts are in
+ /usr/share/doc/arilbox/THIRD-PARTY-LICENSES.gz.
+
+License: AGPL-3.0-only
+ This program is free software: you can redistribute it and/or modify it
+ under the terms of the GNU Affero General Public License as published by the
+ Free Software Foundation, version 3.
+ .
+ This program is distributed in the hope that it will be useful, but WITHOUT
+ ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more
+ details.
+ .
+ On Debian systems, the complete text of the GNU Affero General Public License
+ version 3 can be found in "/usr/share/common-licenses/AGPL-3.0".

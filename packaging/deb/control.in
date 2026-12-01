@@ -1,0 +1,21 @@
+Package: arilbox
+Version: @VERSION@
+Architecture: amd64
+Maintainer: @MAINTAINER@
+Installed-Size: @INSTALLED_SIZE@
+Depends: @SHLIBS@, lxc, dnsmasq-base, nftables, apparmor
+Recommends: zfsutils-linux
+Suggests: nvidia-container-toolkit
+Section: admin
+Priority: optional
+Homepage: https://github.com/pixelmavenai/arilbox
+Description: self-hosted container platform with a web UI
+ Arilbox manages unprivileged LXC system containers on a Debian host from a
+ web UI and a REST API: create, start, stop, console, resource limits, ZFS
+ snapshots and data volumes. Containers get addresses on their own bridge
+ with DHCP, DNS and NAT.
+ .
+ An app catalog installs Ollama, Open WebUI, ComfyUI, Nextcloud and
+ cloudflared in one click, each in its own container running Podman, with
+ NVIDIA GPU access when the host has one, and updates them with automatic
+ rollback.

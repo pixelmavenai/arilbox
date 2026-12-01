@@ -1,0 +1,24 @@
+[Unit]
+Description=Arilbox container platform
+Documentation=file:///usr/share/doc/arilbox/README.md
+Wants=network-online.target
+# nftables.service flushes the whole ruleset when it starts; start after it,
+# or the NAT rules for the container bridge are lost. Storage and AppArmor
+# must be ready before containers are autostarted.
+After=network-online.target nftables.service apparmor.service zfs.target zfs-mount.service lxc-net.service
+
+[Service]
+Type=notify
+ExecStart=/usr/sbin/arilboxd --config /etc/arilbox/config.toml
+Restart=on-failure
+RestartSec=5s
+# On stop, running jobs are cancelled and rolled back; an app update's
+# rollback may take up to 5 minutes.
+TimeoutStopSec=6min
+# SIGTERM goes to arilboxd only; it stops its dnsmasq itself. Containers are
+# not in this unit's cgroup (LXC moves them out) and keep running.
+KillMode=mixed
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

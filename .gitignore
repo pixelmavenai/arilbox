@@ -21,3 +21,6 @@
 
 # Local Claude settings
 .claude/settings.local.json
+
+# Debian package builds
+/build/

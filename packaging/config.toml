@@ -1,0 +1,38 @@
+# Arilbox configuration (/etc/arilbox/config.toml).
+# Restart the service after a change:   sudo systemctl restart arilboxd
+# All keys are described in /usr/share/doc/arilbox/configuration.md.
+
+[server]
+# Address and port of the web UI and API (HTTPS only).
+bind = "0.0.0.0:8443"
+# A self-signed certificate is created here on first start. Replace both files
+# with your own certificate and key if you have one.
+tls_cert = "/etc/arilbox/tls/cert.pem"
+tls_key = "/etc/arilbox/tls/key.pem"
+
+[paths]
+data_dir = "/var/lib/arilbox"               # database, leases, volume mounts
+catalog_dir = "/usr/share/arilbox/catalog"  # built-in app catalog
+log_dir = "/var/log/arilbox"                # per-container LXC logs
+
+[network]
+# The bridge Arilbox creates for its containers, with DHCP, DNS and NAT.
+bridge = "arilbox0"
+subnet = "10.88.0.1/24"
+
+# Storage: containers and apps need a ZFS dataset. Until one is configured,
+# Arilbox runs but cannot create containers; the Dashboard says so.
+#
+# 1. Make a ZFS pool if you have none (see /usr/share/doc/arilbox/install.md),
+#    e.g. on a spare disk:   sudo zpool create tank /dev/disk/by-id/<disk>
+# 2. Uncomment the two blocks below and set the dataset to <pool>/arilbox.
+#    Arilbox creates the dataset itself; it never creates or changes pools.
+# 3. sudo systemctl restart arilboxd
+#
+# [[storage]]
+# name = "local-zfs"
+# type = "zfs"
+# dataset = "tank/arilbox"
+#
+# [defaults]
+# storage = "local-zfs"

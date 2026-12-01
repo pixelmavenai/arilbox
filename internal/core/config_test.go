@@ -143,3 +143,41 @@ func TestLoadConfigMissingFile(t *testing.T) {
 		t.Fatalf("error = %v, want os.ErrNotExist", err)
 	}
 }
+
+// TestShippedConfigs: the configs in packaging/ load, and the storage example
+// in the package's config is valid once uncommented.
+func TestShippedConfigs(t *testing.T) {
+	for _, f := range []string{"../../packaging/config.toml", "../../packaging/dev-config.toml"} {
+		if _, err := LoadConfig(f); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+	data, err := os.ReadFile("../../packaging/config.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := ParseConfig(data, "/etc/arilbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Storage) != 0 || cfg.Server.Bind != DefaultBind || cfg.Paths.DataDir != DefaultDataDir {
+		t.Errorf("shipped config = %+v", cfg)
+	}
+	var lines []string
+	for _, l := range strings.Split(string(data), "\n") {
+		switch t := strings.TrimPrefix(l, "# "); {
+		case strings.HasPrefix(t, "[[storage]]"), strings.HasPrefix(t, "[defaults]"),
+			strings.HasPrefix(t, "name ="), strings.HasPrefix(t, "type ="),
+			strings.HasPrefix(t, "dataset ="), strings.HasPrefix(t, "storage ="):
+			l = t
+		}
+		lines = append(lines, l)
+	}
+	cfg, err = ParseConfig([]byte(strings.Join(lines, "\n")), "/etc/arilbox")
+	if err != nil {
+		t.Fatalf("uncommented storage example: %v", err)
+	}
+	if len(cfg.Storage) != 1 || cfg.Storage[0].Dataset != "tank/arilbox" || cfg.Defaults.Storage != "local-zfs" {
+		t.Errorf("uncommented config = %+v", cfg)
+	}
+}

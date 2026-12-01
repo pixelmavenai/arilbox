@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+# Stop the service on removal (upgrades restart it in postinst instead).
+# Containers keep running: they are not part of the service.
+if [ -d /run/systemd/system ] && [ "$1" = "remove" ]; then
+	deb-systemd-invoke stop arilboxd.service >/dev/null || true
+fi
+
+exit 0

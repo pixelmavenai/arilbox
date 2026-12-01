@@ -1,0 +1,55 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+configure)
+	# Configuration and the TLS key live here; only root may read them.
+	chmod 0750 /etc/arilbox
+	# Containers map their root to host IDs 100000-165535 (SPEC §5.3). Give
+	# root that range if it has none; never change an existing entry.
+	for f in /etc/subuid /etc/subgid; do
+		if ! grep -qs '^root:' "$f"; then
+			echo "root:100000:65536" >>"$f"
+		elif ! grep -qs '^root:100000:65536$' "$f"; then
+			echo "arilbox: note: $f has a root entry other than root:100000:65536; containers use host IDs 100000-165535" >&2
+		fi
+	done
+	;;
+abort-upgrade | abort-remove | abort-deconfigure) ;;
+*)
+	echo "postinst called with unknown argument '$1'" >&2
+	exit 1
+	;;
+esac
+
+if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] || [ "$1" = "abort-deconfigure" ] || [ "$1" = "abort-remove" ]; then
+	deb-systemd-helper unmask arilboxd.service >/dev/null || true
+	if deb-systemd-helper --quiet was-enabled arilboxd.service; then
+		deb-systemd-helper enable arilboxd.service >/dev/null || true
+	else
+		deb-systemd-helper update-state arilboxd.service >/dev/null || true
+	fi
+	if [ -d /run/systemd/system ]; then
+		systemctl --system daemon-reload >/dev/null || true
+		if [ -n "$2" ]; then
+			action=restart
+		else
+			action=start
+		fi
+		deb-systemd-invoke "$action" arilboxd.service >/dev/null || true
+	fi
+fi
+
+if [ "$1" = "configure" ] && [ -z "$2" ]; then
+	cat <<'MSG'
+
+Arilbox is installed and running: https://<this-host>:8443
+To finish setup, open the one-time setup link it logged:
+    sudo journalctl -u arilboxd -g setup_url
+To create containers, configure a ZFS pool in /etc/arilbox/config.toml
+(see /usr/share/doc/arilbox/install.md).
+
+MSG
+fi
+
+exit 0

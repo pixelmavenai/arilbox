@@ -1,0 +1,30 @@
+#!/bin/sh
+set -e
+
+if [ -d /run/systemd/system ]; then
+	systemctl --system daemon-reload >/dev/null || true
+fi
+
+if [ "$1" = "remove" ]; then
+	if [ -x /usr/bin/deb-systemd-helper ]; then
+		deb-systemd-helper mask arilboxd.service >/dev/null || true
+	fi
+fi
+
+if [ "$1" = "purge" ]; then
+	if [ -x /usr/bin/deb-systemd-helper ]; then
+		deb-systemd-helper purge arilboxd.service >/dev/null || true
+		deb-systemd-helper unmask arilboxd.service >/dev/null || true
+	fi
+	# Configuration, TLS certificate and logs go. Containers, apps and their
+	# data stay: they live in /var/lib/arilbox, /var/lib/lxc and the ZFS
+	# datasets, which are never removed automatically.
+	rm -rf /etc/arilbox /var/log/arilbox
+	cat <<'MSG' >&2
+arilbox: purged the configuration and logs. Containers, apps and data were
+kept: /var/lib/arilbox, /var/lib/lxc/<container> and the ZFS datasets under
+the configured <pool>/arilbox. Remove them yourself if you no longer need them.
+MSG
+fi
+
+exit 0
