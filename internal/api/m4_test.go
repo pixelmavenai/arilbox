@@ -126,9 +126,13 @@ func TestStorageEndpoint(t *testing.T) {
 	conn := memDB(t)
 	authn, tok := newAuth(t, conn, true)
 	s := &testServer{Server: New(Options{Host: fakeHost{info: testHostInfo}, Auth: authn,
-		Storage: fakeUsage{{Name: "local-zfs", Type: "zfs", UsedBytes: 10, AvailableBytes: 90}}}), token: tok}
+		Storage: fakeUsage{
+			{Name: "local-zfs", Type: "zfs", Available: true, UsedBytes: 10, AvailableBytes: 90},
+			{Name: "spare", Type: "zfs", Error: `ZFS pool "tank" is not imported`},
+		}}), token: tok}
 	rec := do(t, s, "GET", "/api/v1/storage")
-	want := `{"pools":[{"name":"local-zfs","type":"zfs","used_bytes":10,"available_bytes":90}]}`
+	want := `{"pools":[{"name":"local-zfs","type":"zfs","available":true,"used_bytes":10,"available_bytes":90},` +
+		`{"name":"spare","type":"zfs","available":false,"error":"ZFS pool \"tank\" is not imported","used_bytes":0,"available_bytes":0}]}`
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
 		t.Errorf("GET /storage = %d %s", rec.Code, rec.Body)
 	}

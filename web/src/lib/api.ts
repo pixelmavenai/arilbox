@@ -90,6 +90,8 @@ export interface Snapshot {
 export interface PoolUsage {
   name: string;
   type: string;
+  available: boolean;
+  error?: string;
   used_bytes: number;
   available_bytes: number;
 }

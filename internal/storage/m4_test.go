@@ -322,7 +322,7 @@ func TestUsageAndDiskUsed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(u) != 2 || u[0].Name != "a-dir" || u[0].AvailableBytes == 0 ||
-		u[1] != (PoolUsage{Name: "local-zfs", Type: "zfs", UsedBytes: 1000, AvailableBytes: 9000}) {
+		u[1] != (PoolUsage{Name: "local-zfs", Type: "zfs", Available: true, UsedBytes: 1000, AvailableBytes: 9000}) {
 		t.Errorf("Usage = %+v", u)
 	}
 	if n, err := m.DiskUsed(ctx, "local-zfs", cname(t, "web")); err != nil || n != 4242 {

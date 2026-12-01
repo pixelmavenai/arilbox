@@ -57,6 +57,7 @@ var errorMapping = []struct {
 	{arilxc.ErrNotImplemented, http.StatusBadRequest, "not_implemented"},
 	{storage.ErrNotImplemented, http.StatusBadRequest, "not_implemented"},
 	{storage.ErrPoolNotFound, http.StatusBadRequest, "storage_not_found"},
+	{storage.ErrPoolUnavailable, http.StatusConflict, "storage_unavailable"},
 	{storage.ErrQuotaBelowUsage, http.StatusBadRequest, "invalid_limits"},
 	{storage.ErrSnapshotNotFound, http.StatusNotFound, "snapshot_not_found"},
 	{storage.ErrSnapshotExists, http.StatusConflict, "snapshot_exists"},

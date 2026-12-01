@@ -114,6 +114,8 @@ func (f *Fake) CanHostContainers(pool string) error {
 		return nil
 	case "local-dir":
 		return storage.ErrNotImplemented
+	case "offline":
+		return fmt.Errorf("%w: offline: ZFS pool \"gone\" is not imported", storage.ErrPoolUnavailable)
 	}
 	return fmt.Errorf("%w: %q", storage.ErrPoolNotFound, pool)
 }

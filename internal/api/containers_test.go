@@ -189,6 +189,7 @@ func TestContainerAPIErrors(t *testing.T) {
 		{"bad template", "POST", "/api/v1/containers", `{"name":"a","template":{"distro":"debian","release":"12"}}`, true, 400, "invalid_template"},
 		{"bad limits", "POST", "/api/v1/containers", `{"name":"a","limits":{"memory_mb":1}}`, true, 400, "invalid_limits"},
 		{"unknown pool", "POST", "/api/v1/containers", `{"name":"a","storage":"nope"}`, true, 400, "storage_not_found"},
+		{"unavailable pool", "POST", "/api/v1/containers", `{"name":"a","storage":"offline"}`, true, 409, "storage_unavailable"},
 		{"dir pool", "POST", "/api/v1/containers", `{"name":"a","storage":"local-dir"}`, true, 400, "not_implemented"},
 		{"gpu", "POST", "/api/v1/containers", `{"name":"a","gpu":true}`, true, 400, "gpu_unavailable"},
 		{"gpu index", "POST", "/api/v1/containers", `{"name":"a","gpus":[0]}`, true, 400, "invalid_request"},

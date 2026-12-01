@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -29,6 +30,9 @@ var (
 	ErrNotImplemented = errors.New("not implemented yet")
 	// ErrZpoolMissing means the ZFS pool of a configured dataset is not imported.
 	ErrZpoolMissing = errors.New("zfs pool not available")
+	// ErrPoolUnavailable means the pool could not be prepared at startup (or
+	// none is configured), so nothing can be created on it.
+	ErrPoolUnavailable = errors.New("storage pool unavailable")
 )
 
 const (
@@ -42,6 +46,9 @@ type Manager struct {
 	run        execx.Runner
 	pools      map[string]core.StorageConfig
 	volumesDir string // host directory below which volumes are mounted
+
+	mu          sync.RWMutex
+	unavailable map[string]string // pool name → reason shown to users
 }
 
 // Option configures a Manager.
@@ -55,7 +62,7 @@ func WithVolumesDir(dir string) Option {
 
 // New returns a Manager for pools.
 func New(run execx.Runner, pools []core.StorageConfig, opts ...Option) *Manager {
-	m := &Manager{run: run, pools: make(map[string]core.StorageConfig, len(pools))}
+	m := &Manager{run: run, pools: make(map[string]core.StorageConfig, len(pools)), unavailable: map[string]string{}}
 	for _, p := range pools {
 		m.pools[p.Name] = p
 	}
@@ -84,7 +91,31 @@ func (m *Manager) CanHostContainers(name string) error {
 	if p.Type != core.StorageZFS {
 		return fmt.Errorf("%w: containers on %s pools", ErrNotImplemented, p.Type)
 	}
+	if reason := m.unavailableReason(name); reason != "" {
+		return fmt.Errorf("%w: %s: %s", ErrPoolUnavailable, name, reason)
+	}
 	return nil
+}
+
+// unavailableReason is why the pool could not be prepared, or "".
+func (m *Manager) unavailableReason(name string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.unavailable[name]
+}
+
+// poolReason turns a preparation error into a reason safe to show to users:
+// our own wording only, never command output or paths outside the config.
+func poolReason(p core.StorageConfig, err error) string {
+	switch {
+	case errors.Is(err, ErrZpoolMissing):
+		zpool, _, _ := strings.Cut(p.Dataset, "/")
+		return fmt.Sprintf("ZFS pool %q is not imported", zpool)
+	case errors.Is(err, execx.ErrUnknownProgram):
+		return "zfs is not installed (package zfsutils-linux)"
+	default:
+		return "the pool could not be prepared; see the daemon log"
+	}
 }
 
 // ContainersRoot returns the dataset under which container datasets live.
@@ -140,41 +171,58 @@ func (m *Manager) exists(ctx context.Context, ds string) (bool, error) {
 // get their root dataset, <root>/containers, <root>/volumes and
 // <root>/templates (all canmount=off) if missing.
 // It never creates or imports a zpool.
+//
+// A pool that cannot be prepared is marked unavailable (see
+// CanHostContainers) and the others are still prepared, so the daemon can
+// start and say what is wrong. The returned error joins every pool's error,
+// for the log.
 func (m *Manager) EnsureRoots(ctx context.Context) error {
+	var errs []error
 	for _, p := range m.pools {
-		switch p.Type {
-		case core.StorageDir:
-			if err := os.MkdirAll(p.Path, 0o711); err != nil {
-				return fmt.Errorf("pool %s: %w", p.Name, err)
-			}
-		case core.StorageZFS:
-			zpool, _, _ := strings.Cut(p.Dataset, "/")
-			ok, err := m.exists(ctx, zpool)
+		err := m.ensurePool(ctx, p)
+		m.mu.Lock()
+		if err != nil {
+			m.unavailable[p.Name] = poolReason(p, err)
+			errs = append(errs, fmt.Errorf("pool %s: %w", p.Name, err))
+		} else {
+			delete(m.unavailable, p.Name)
+		}
+		m.mu.Unlock()
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) ensurePool(ctx context.Context, p core.StorageConfig) error {
+	switch p.Type {
+	case core.StorageDir:
+		return os.MkdirAll(p.Path, 0o711)
+	case core.StorageZFS:
+		zpool, _, _ := strings.Cut(p.Dataset, "/")
+		ok, err := m.exists(ctx, zpool)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("%w: %q is not imported", ErrZpoolMissing, zpool)
+		}
+		for _, step := range []struct {
+			ds    string
+			props []string
+		}{
+			{p.Dataset, nil},
+			{ContainersRoot(p), []string{"canmount=off"}},
+			{VolumesRoot(p), []string{"canmount=off"}},
+			{TemplatesRoot(p), []string{"canmount=off"}},
+		} {
+			ok, err := m.exists(ctx, step.ds)
 			if err != nil {
-				return fmt.Errorf("pool %s: %w", p.Name, err)
+				return err
 			}
-			if !ok {
-				return fmt.Errorf("pool %s: %w: %q is not imported", p.Name, ErrZpoolMissing, zpool)
+			if ok {
+				continue
 			}
-			for _, step := range []struct {
-				ds    string
-				props []string
-			}{
-				{p.Dataset, nil},
-				{ContainersRoot(p), []string{"canmount=off"}},
-				{VolumesRoot(p), []string{"canmount=off"}},
-				{TemplatesRoot(p), []string{"canmount=off"}},
-			} {
-				ok, err := m.exists(ctx, step.ds)
-				if err != nil {
-					return fmt.Errorf("pool %s: %w", p.Name, err)
-				}
-				if ok {
-					continue
-				}
-				if _, err := m.run.Run(ctx, zfsCreateParentsSpec(step.ds, step.props...)); err != nil {
-					return fmt.Errorf("pool %s: create %s: %w", p.Name, step.ds, err)
-				}
+			if _, err := m.run.Run(ctx, zfsCreateParentsSpec(step.ds, step.props...)); err != nil {
+				return fmt.Errorf("create %s: %w", step.ds, err)
 			}
 		}
 	}
@@ -245,10 +293,13 @@ func (m *Manager) ContainerFSExists(ctx context.Context, poolName string, name c
 	return m.exists(ctx, ContainerDataset(m.pools[poolName], name))
 }
 
-// PoolUsage is the space used and available in a pool.
+// PoolUsage is the space used and available in a pool. An unavailable pool
+// reports Available false, the reason in Error and no space.
 type PoolUsage struct {
 	Name           string `json:"name"`
 	Type           string `json:"type"`
+	Available      bool   `json:"available"`
+	Error          string `json:"error,omitempty"`
 	UsedBytes      uint64 `json:"used_bytes"`
 	AvailableBytes uint64 `json:"available_bytes"`
 }
@@ -264,7 +315,12 @@ func (m *Manager) Usage(ctx context.Context) ([]PoolUsage, error) {
 	out := make([]PoolUsage, 0, len(names))
 	for _, n := range names {
 		p := m.pools[n]
-		u := PoolUsage{Name: p.Name, Type: string(p.Type)}
+		u := PoolUsage{Name: p.Name, Type: string(p.Type), Available: true}
+		if reason := m.unavailableReason(n); reason != "" {
+			u.Available, u.Error = false, reason
+			out = append(out, u)
+			continue
+		}
 		switch p.Type {
 		case core.StorageZFS:
 			rows, err := m.list(ctx, execx.Spec{Program: execx.Zfs, Args: []string{"list", "-H", "-p", "-o", "used,avail", "--", p.Dataset}})

@@ -283,7 +283,12 @@ rpool/arilbox/templates/<template>       # prepared templates, snapshot @sealed 
   because go-lxc's `BackendStoreSpecs` handling frees the ZFS root string before liblxc reads it.
 - On delete the dataset is destroyed first, then the LXC definition (LXC never removes a mounted
   filesystem).
-- The daemon never creates or imports a zpool; a missing pool is a startup error.
+- The daemon never creates or imports a zpool. A pool that cannot be prepared at startup (zpool
+  not imported, `zfs` not installed, dataset creation failed) does not stop the daemon: it is
+  marked unavailable with a short reason (shown by `GET /storage` and the Dashboard), and
+  creating, installing or restoring on it fails with `storage_unavailable` until the daemon is
+  restarted with the problem fixed. With no pool configured at all (the shipped config, §16),
+  create and install fail the same way.
 
 - Snapshots use one `zfs snapshot` over the rootfs dataset and, if requested, all volume datasets
   (one atomic point in time; crash-consistent for running containers). Restore is `zfs rollback`
@@ -343,6 +348,7 @@ Stable error codes (the UI translates by code; never rename one):
 | `invalid_limits` | 400 | A limit is out of range, or a disk quota is below the space already used |
 | `invalid_template` | 400 | Template not on the §5.5 allow-list |
 | `storage_not_found` | 400 | Unknown storage pool |
+| `storage_unavailable` | 409 | The pool could not be prepared at startup, or no pool is configured |
 | `not_implemented` | 400 | Field or option belongs to a later milestone (e.g. `dir` storage pools) |
 | `gpu_unavailable` | 400 | `gpu: true` but the host has no usable NVIDIA GPU (`capabilities.nvidia = false`) |
 | `weak_password` | 400 | New password shorter than 12 characters, longer than 1024 bytes or not UTF-8 |
@@ -383,7 +389,7 @@ Stable error codes (the UI translates by code; never rename one):
 | GET | `/health` | Liveness: `{ "status": "ok" }`. No auth, even after M3 |
 | GET | `/host` | Hostname, OS, kernel, uptime, CPU/RAM totals, platform version |
 | GET | `/host/stats` | `{ "cpu_percent", "memory_total_bytes", "memory_available_bytes", "load": [1m, 5m, 15m] }`; CPU sampled over 250 ms |
-| GET | `/storage` | `{ "pools": [ { "name", "type", "used_bytes", "available_bytes" } ] }` |
+| GET | `/storage` | `{ "pools": [ { "name", "type", "available", "error"?, "used_bytes", "available_bytes" } ] }`; an unavailable pool has `available: false`, the reason in `error` and zero bytes |
 | GET | `/host/gpus` | `{ "gpus": [ { "index", "name", "uuid", "memory_total_bytes", "memory_used_bytes", "utilization_percent", "driver_version" } ] }` via `nvidia-smi --query-gpu … --format=csv`; empty when there is no NVIDIA GPU |
 | GET | `/host/capabilities` | `{ "zfs": bool, "nvidia": bool, "kvm": bool, "cgroup_v2": bool }` |
 

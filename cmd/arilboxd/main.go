@@ -109,14 +109,10 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 	}
 	defer func() { _ = conn.Close() }()
 
+	// zfs is optional: without it ZFS pools are reported unavailable, and the
+	// daemon still starts so the web UI can say so.
 	required := []execx.Program{execx.Nft, execx.Dnsmasq}
-	for _, p := range cfg.Storage {
-		if p.Type == core.StorageZFS {
-			required = append(required, execx.Zfs)
-			break
-		}
-	}
-	paths, err := execx.Resolve(required, []execx.Program{execx.NvidiaSMI})
+	paths, err := execx.Resolve(required, []execx.Program{execx.Zfs, execx.NvidiaSMI})
 	if err != nil {
 		return err
 	}
@@ -124,8 +120,13 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 
 	// Volumes are mounted below <data_dir>/volumes, outside /var/lib/lxc.
 	store := storage.New(run, cfg.Storage, storage.WithVolumesDir(filepath.Join(cfg.Paths.DataDir, "volumes")))
+	// An unusable pool doesn't stop the daemon: it is shown as unavailable
+	// with the reason, and nothing can be created on it (SPEC §6.1).
 	if err := store.EnsureRoots(ctx); err != nil {
-		return fmt.Errorf("storage: %w", err)
+		log.Error("storage pool unavailable", slog.Any("error", err))
+	}
+	if len(cfg.Storage) == 0 {
+		log.Warn("no storage pool is configured; containers cannot be created until one is added to the config")
 	}
 
 	netCfg, err := netx.ParseConfig(cfg.Network.Bridge, cfg.Network.Subnet, "arilbox", cfg.Paths.DataDir)
@@ -208,12 +209,18 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 			if err != nil {
 				return 0, 0, err
 			}
+			if pool == "" {
+				return 0, 0, fmt.Errorf("%w: no storage pool is configured (see /etc/arilbox/config.toml)", storage.ErrPoolUnavailable)
+			}
+			if err := store.CanHostContainers(pool); err != nil {
+				return 0, 0, err
+			}
 			for _, u := range usage {
 				if u.Name == pool {
 					return info.MemoryTotalBytes, u.AvailableBytes, nil
 				}
 			}
-			return info.MemoryTotalBytes, 0, fmt.Errorf("storage pool %q not found", pool)
+			return info.MemoryTotalBytes, 0, fmt.Errorf("%w: %q", storage.ErrPoolNotFound, pool)
 		},
 	})
 

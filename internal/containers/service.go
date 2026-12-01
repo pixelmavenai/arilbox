@@ -416,7 +416,7 @@ func (s *Service) CreateSteps(ctx context.Context, req CreateRequest) ([]jobs.St
 		pool = s.o.DefaultStorage
 	}
 	if pool == "" {
-		return nil, invalid("storage is required (no default pool configured)")
+		return nil, fmt.Errorf("%w: no storage pool is configured (see /etc/arilbox/config.toml)", storage.ErrPoolUnavailable)
 	}
 	if err := s.o.Storage.CanHostContainers(pool); err != nil {
 		return nil, err

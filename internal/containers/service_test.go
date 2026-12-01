@@ -251,6 +251,7 @@ func TestCreateValidation(t *testing.T) {
 		{"half template", CreateRequest{Name: cn(t, "a"), Distro: "debian"}, arilxc.ErrInvalidTemplate},
 		{"unknown pool", CreateRequest{Name: cn(t, "a"), Storage: "nope"}, storage.ErrPoolNotFound},
 		{"dir pool", CreateRequest{Name: cn(t, "a"), Storage: "local-dir"}, storage.ErrNotImplemented},
+		{"unavailable pool", CreateRequest{Name: cn(t, "a"), Storage: "offline"}, storage.ErrPoolUnavailable},
 		{"bad limits", CreateRequest{Name: cn(t, "a"), Limits: arilxc.Limits{MemoryMB: 1}}, arilxc.ErrInvalidLimits},
 		{"other bridge", CreateRequest{Name: cn(t, "a"), Bridge: "vmbr0"}, ErrInvalidRequest},
 		{"static mode", CreateRequest{Name: cn(t, "a"), NetworkMode: "static"}, ErrInvalidRequest},
@@ -528,5 +529,14 @@ func TestConsoleOnlyForManagedRunning(t *testing.T) {
 	}
 	if _, err := f.svc.Log(ctx, cn(t, "ghost"), 10); !errors.Is(err, arilxc.ErrNotFound) {
 		t.Errorf("Log unmanaged: %v", err)
+	}
+}
+
+func TestCreateWithoutAnyPool(t *testing.T) {
+	f := newFixture(t)
+	f.svc.o.DefaultStorage = ""
+	_, err := f.svc.Create(context.Background(), CreateRequest{Name: cn(t, "a")})
+	if !errors.Is(err, storage.ErrPoolUnavailable) {
+		t.Fatalf("Create = %v, want ErrPoolUnavailable", err)
 	}
 }

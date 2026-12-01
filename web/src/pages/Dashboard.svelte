@@ -21,6 +21,7 @@
   let containers = $state<Container[]>([]);
   let jobs = $state<Job[]>([]);
   let pools = $state<PoolUsage[]>([]);
+  let storageLoaded = $state(false);
   let gpus = $state<GPU[]>([]);
   let error = $state('');
 
@@ -40,6 +41,7 @@
       ]);
       gpus = g.gpus;
       pools = st.pools;
+      storageLoaded = true;
       host = h;
       stats = s;
       caps = c;
@@ -141,23 +143,31 @@
     </section>
   {/if}
 
-  {#if pools.length > 0}
+  {#if storageLoaded}
     <section class="card">
       <h2>{t('dashboard.storage')}</h2>
-      <dl class="facts">
-        {#each pools as p (p.name)}
-          <dt>{p.name}</dt>
-          <dd>
-            {t('dashboard.storageValue', { used: bytes(p.used_bytes), free: bytes(p.available_bytes) })}
-            <meter
-              min="0"
-              max={p.used_bytes + p.available_bytes}
-              value={p.used_bytes}
-              aria-label={p.name}
-            ></meter>
-          </dd>
-        {/each}
-      </dl>
+      {#if pools.length === 0}
+        <p class="error">{t('dashboard.storageNone')}</p>
+      {:else}
+        <dl class="facts">
+          {#each pools as p (p.name)}
+            <dt>{p.name}</dt>
+            {#if p.available}
+              <dd>
+                {t('dashboard.storageValue', { used: bytes(p.used_bytes), free: bytes(p.available_bytes) })}
+                <meter
+                  min="0"
+                  max={p.used_bytes + p.available_bytes}
+                  value={p.used_bytes}
+                  aria-label={p.name}
+                ></meter>
+              </dd>
+            {:else}
+              <dd class="error">{t('dashboard.storageUnavailable', { reason: p.error ?? '' })}</dd>
+            {/if}
+          {/each}
+        </dl>
+      {/if}
     </section>
   {/if}
 
