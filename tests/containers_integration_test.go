@@ -11,6 +11,7 @@ package tests
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -46,6 +47,7 @@ type env struct {
 	net     *netx.Manager
 	run     *execx.Real
 	logDir  string
+	conn    *sql.DB
 }
 
 // setup builds the same component graph as arilboxd, on the test network
@@ -129,7 +131,7 @@ func setup(t *testing.T) *env {
 		},
 		Logger: log,
 	})
-	return &env{backend: backend, storage: st, runner: runner, svc: svc, net: nm, run: run, logDir: logDir}
+	return &env{backend: backend, storage: st, runner: runner, svc: svc, net: nm, run: run, logDir: logDir, conn: conn}
 }
 
 func teardownNetwork(t *testing.T, run *execx.Real, cfg netx.Config) {

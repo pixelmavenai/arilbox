@@ -75,8 +75,11 @@ type Options struct {
 	GPUAvailable func(ctx context.Context) bool // nil means no GPU
 	Capacity     Capacity                       // nil skips the capacity check
 	Pool         string                         // pool for app containers and the template ("" = default)
-	Logger       *slog.Logger
-	Now          func() time.Time
+	// Template overrides the app-runner template (tests use their own
+	// names); zero means AppRunnerTemplate(Pool).
+	Template containers.TemplateSpec
+	Logger   *slog.Logger
+	Now      func() time.Time
 }
 
 // Apps installs, updates and removes apps (SPEC §11.3, §11.4).
@@ -223,9 +226,11 @@ func (s *Apps) Install(ctx context.Context, req InstallRequest) (string, error) 
 	if err := s.checkCapacity(ctx, m); err != nil {
 		return "", err
 	}
-	tpl, err := AppRunnerTemplate(s.o.Pool)
-	if err != nil {
-		return "", err
+	tpl := s.o.Template
+	if tpl.Name.IsZero() {
+		if tpl, err = AppRunnerTemplate(s.o.Pool); err != nil {
+			return "", err
+		}
 	}
 	name := req.Name
 	base := &containers.Base{}
@@ -436,6 +441,25 @@ func (s *Apps) checkHealth(ctx context.Context, name core.ContainerName, m *Mani
 	return err == nil && out.ExitCode == 0
 }
 
+// waitHealthy polls the health check until it passes or the manifest's
+// timeout (bounded by ctx) runs out.
+func (s *Apps) waitHealthy(ctx context.Context, name core.ContainerName, m *Manifest) bool {
+	deadline := time.Now().Add(time.Duration(m.Health.TimeoutS) * time.Second)
+	for {
+		if s.checkHealth(ctx, name, m, 5*time.Second) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(healthInterval):
+		}
+	}
+}
+
 // healthStep waits until the health check passes, up to health.timeout_s.
 func (s *Apps) healthStep(name core.ContainerName, m *Manifest) jobs.Step {
 	return jobs.StepFunc{
@@ -578,7 +602,11 @@ func (s *Apps) Update(ctx context.Context, name core.ContainerName) (string, err
 				if err := s.o.Backend.Start(ctx, name); err != nil && !errors.Is(err, arilxc.ErrNoNetwork) {
 					return err
 				}
-				jc.Logf("Restored: %s runs version %s again", name, r.Version)
+				if s.waitHealthy(ctx, name, r.Manifest) {
+					jc.Logf("Restored: %s runs version %s again and is healthy", name, r.Version)
+				} else {
+					jc.Logf("Restored %s to version %s, but it is not healthy yet", name, r.Version)
+				}
 				return nil
 			},
 		},
