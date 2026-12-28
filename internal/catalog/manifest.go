@@ -579,8 +579,8 @@ func settingValue(s Setting, v any) (string, error) {
 	if !ok {
 		return "", errors.New("must be text")
 	}
-	if len(str) > maxSettingLen || strings.ContainsAny(str, "\n\r\x00") {
-		return "", fmt.Errorf("must be one line of at most %d bytes", maxSettingLen)
+	if len(str) > maxSettingLen || strings.ContainsFunc(str, unicode.IsControl) {
+		return "", fmt.Errorf("must be one line of at most %d bytes, without tabs or control characters", maxSettingLen)
 	}
 	if s.Type == SettingSelect && !slices.Contains(s.Options, str) {
 		return "", fmt.Errorf("must be one of %s", strings.Join(s.Options, ", "))

@@ -41,7 +41,9 @@
     for (const s of settings) {
       const v = values[s.key];
       if (s.type === 'secret' && s.generate && v === '') continue;
-      out[s.key] = s.type === 'number' ? Number(v) : v!;
+      if (s.type === 'number') out[s.key] = Number(v);
+      else if (s.type === 'string' && typeof v === 'string') out[s.key] = v.trim(); // pasted URLs often carry a tab or space
+      else out[s.key] = v!;
     }
     return out;
   }

@@ -222,6 +222,8 @@ func TestResolveSettings(t *testing.T) {
 		"unknown":          {"ADMIN_USER": "a", "EXTRA": "x"},
 		"wrong type":       {"ADMIN_USER": 5.0},
 		"newline":          {"ADMIN_USER": "a\nB=c"},
+		"tab":              {"ADMIN_USER": "\talice"},
+		"escape":           {"ADMIN_USER": "a\x1b[0m"},
 	} {
 		if _, err := ResolveSettings(m, in); !errors.Is(err, ErrInvalidSettings) {
 			t.Errorf("%s: error = %v", name, err)
