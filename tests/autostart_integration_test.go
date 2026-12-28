@@ -37,21 +37,17 @@ func TestAutostart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(res.Started, []string{name.String()}) {
-		t.Fatalf("autostart started %v", res.Started)
+	if !slices.Equal(res.Started, []string{name.String()}) || len(res.Jobs) != 1 {
+		t.Fatalf("autostart started %v (jobs %v)", res.Started, res.Jobs)
 	}
-	deadline := time.Now().Add(2 * time.Minute)
-	for {
-		c, err := e.svc.Get(ctx, name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c.State == arilxc.StateRunning {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("container is %s after autostart", c.State)
-		}
-		time.Sleep(500 * time.Millisecond)
+	// Wait for the whole start job (running and an IPv4 address); returning
+	// at "running" let the cleanup stop the container under the job.
+	e.mustSucceed(t, "autostart start", res.Jobs[0], nil, 3*time.Minute)
+	c, err := e.svc.Get(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.State != arilxc.StateRunning {
+		t.Fatalf("container is %s after autostart", c.State)
 	}
 }

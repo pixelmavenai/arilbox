@@ -15,6 +15,7 @@ import (
 // AutostartResult says what StartAutostart did.
 type AutostartResult struct {
 	Started []string // a start job was submitted
+	Jobs    []string // the start jobs' IDs, in the order of Started
 	Skipped []string // already running, or its pool is unavailable
 }
 
@@ -43,11 +44,13 @@ func (s *Service) StartAutostart(ctx context.Context) (AutostartResult, error) {
 			errs = append(errs, err)
 			continue
 		}
-		if _, err := s.Start(ctx, name); err != nil {
+		id, err := s.Start(ctx, name)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("autostart %s: %w", c.Name, err))
 			continue
 		}
 		res.Started = append(res.Started, c.Name)
+		res.Jobs = append(res.Jobs, id)
 	}
 	return res, errors.Join(errs...)
 }

@@ -35,8 +35,8 @@ func TestStartAutostart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(res.Started, []string{"stopped-auto"}) {
-		t.Errorf("started = %v", res.Started)
+	if !slices.Equal(res.Started, []string{"stopped-auto"}) || len(res.Jobs) != 1 || res.Jobs[0] == "" {
+		t.Errorf("started = %v, jobs = %v", res.Started, res.Jobs)
 	}
 	slices.Sort(res.Skipped)
 	if !slices.Equal(res.Skipped, []string{"offline-auto", "running-auto"}) {
