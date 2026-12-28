@@ -264,6 +264,12 @@ func TestContainerLifecycle(t *testing.T) {
 		t.Fatalf("after start: state=%s ipv4=%v (want 10.89.0.x from %s)", info.State, info.IPv4, testutil.TestBridge)
 	}
 	t.Logf("container %s has IPv4 %s", raw, info.IPv4[0])
+	// Runtime stats come from the container's cgroup: a booted systemd has
+	// used some CPU and memory. (The UI showed "CPU time 0 s" on a v1.0 test.)
+	t.Logf("cpu_usage_ns=%d memory_bytes=%d", info.CPUUsageNs, info.MemoryBytes)
+	if info.CPUUsageNs == 0 || info.MemoryBytes == 0 {
+		t.Errorf("runtime stats missing: cpu_usage_ns=%d memory_bytes=%d", info.CPUUsageNs, info.MemoryBytes)
+	}
 
 	// Unprivileged.
 	if got := strings.Fields(execOK(t, e.backend, name, "cat", "/proc/self/uid_map")); strings.Join(got, " ") != "0 100000 65536" {
