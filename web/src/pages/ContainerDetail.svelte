@@ -49,6 +49,12 @@
 
   const tabs = ['overview', 'snapshots', 'console', 'log'] as const;
 
+  // Under a minute, one decimal: an idle container uses well under a second,
+  // and "0 s" looked like a missing value.
+  function cpuTime(seconds: number): string {
+    return seconds < 60 ? t('time.seconds', { n: seconds.toFixed(1) }) : duration(seconds);
+  }
+
   function limitsText(x: Container): string {
     const cores = x.limits.cores > 0 ? String(x.limits.cores) : t('detail.unlimited');
     const memory = x.limits.memory_mb > 0 ? bytes(x.limits.memory_mb * 1024 * 1024) : t('detail.unlimited');
@@ -86,7 +92,7 @@
         <dd>{c.gpu ? (c.gpus.length > 0 ? t('detail.gpuSome', { gpus: c.gpus.join(', ') }) : t('detail.gpuAll')) : t('detail.no')}</dd>
         <dt>{t('detail.limits')}</dt><dd>{limitsText(c)}</dd>
         <dt>{t('containers.memory')}</dt><dd>{c.state === 'running' ? bytes(c.memory_bytes) : '—'}</dd>
-        <dt>{t('detail.cpuTime')}</dt><dd>{c.state === 'running' ? duration(c.cpu_usage_ns / 1e9) : '—'}</dd>
+        <dt>{t('detail.cpuTime')}</dt><dd>{c.state === 'running' ? cpuTime(c.cpu_usage_ns / 1e9) : '—'}</dd>
         <dt>{t('detail.pid')}</dt><dd class="mono">{c.pid > 0 ? c.pid : '—'}</dd>
         <dt>{t('detail.storage')}</dt><dd>{c.storage}</dd>
         <dt>{t('detail.diskUsed')}</dt>
