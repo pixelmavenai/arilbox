@@ -150,6 +150,16 @@ func (c Config) DnsmasqArgs() []string {
 	}
 }
 
+// DnsmasqIdentity returns the DnsmasqArgs that identify our dnsmasq for the
+// bridge: a running dnsmasq with all of them is a leftover of ours.
+func (c Config) DnsmasqIdentity() []string {
+	return []string{
+		"--keep-in-foreground",
+		"--interface=" + c.Bridge,
+		"--listen-address=" + c.Gateway.Addr().String(),
+	}
+}
+
 // Manager applies a Config to the host.
 type Manager struct {
 	cfg Config
@@ -251,5 +261,8 @@ func (m *Manager) enableForwarding() error {
 // RunDHCP runs dnsmasq for the bridge until ctx is cancelled, restarting it
 // if it exits. Call it after Setup.
 func (m *Manager) RunDHCP(ctx context.Context, real *execx.Real) error {
-	return execx.NewSupervisor(real, execx.Dnsmasq, m.cfg.DnsmasqArgs(), m.log).Run(ctx)
+	// A leftover dnsmasq for our bridge is ours even if, say, its lease file
+	// differs; Debian's (lxcbr0) or a system dnsmasq never matches.
+	return execx.NewSupervisor(real, execx.Dnsmasq, m.cfg.DnsmasqArgs(), m.log).
+		IdentifyBy(m.cfg.DnsmasqIdentity()...).Run(ctx)
 }

@@ -18,6 +18,7 @@ type Supervisor struct {
 	log        *slog.Logger
 	minBackoff time.Duration
 	maxBackoff time.Duration
+	staleKeys  []string                                // see IdentifyBy; nil: the exact args
 	procRoot   string                                  // "/proc"; tests may point elsewhere
 	signal     func(pid int, sig syscall.Signal) error // syscall.Kill; tests may replace it
 }
@@ -34,6 +35,17 @@ func NewSupervisor(r *Real, p Program, args []string, log *slog.Logger) *Supervi
 		procRoot:   "/proc",
 		signal:     syscall.Kill,
 	}
+}
+
+// IdentifyBy sets the arguments that identify a leftover copy of this
+// program (see killStale): a running copy of the same program whose command
+// line contains every one of keys is stopped before the first start. Without
+// it only an exact copy of the arguments matches, which misses a leftover
+// whose other arguments differ, such as another lease file. Every key must
+// also be one of the program's own args.
+func (s *Supervisor) IdentifyBy(keys ...string) *Supervisor {
+	s.staleKeys = append([]string(nil), keys...)
+	return s
 }
 
 // Run starts the program and blocks until ctx is cancelled. Leftover copies

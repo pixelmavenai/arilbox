@@ -340,3 +340,39 @@ func TestSupervisorStaleMatching(t *testing.T) {
 		t.Errorf("signals = %v, want %v", sent, want)
 	}
 }
+
+// With IdentifyBy, a copy with other extra arguments (another lease file)
+// matches too, but only if it has every identifying argument.
+func TestSupervisorStaleIdentifyBy(t *testing.T) {
+	root := t.TempDir()
+	write := func(pid, cmdline string) {
+		if err := os.MkdirAll(root+"/"+pid, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(root+"/"+pid+"/cmdline", []byte(cmdline), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"--keep-in-foreground", "--interface=arilbox0", "--dhcp-leasefile=/new/leases"}
+	write("100", "/usr/sbin/dnsmasq\x00--keep-in-foreground\x00--interface=arilbox0\x00--dhcp-leasefile=/old/leases\x00")
+	write("101", "/usr/sbin/dnsmasq\x00--keep-in-foreground\x00--interface=lxcbr0\x00--dhcp-leasefile=/old/leases\x00")
+	write("102", "/usr/sbin/dnsmasq\x00--interface=arilbox0\x00") // not foreground: someone else's
+	write("103", "/usr/bin/other\x00--keep-in-foreground\x00--interface=arilbox0\x00")
+	write("104", "/usr/sbin/dnsmasq\x00--keep-in-foreground\x00--interface=arilbox0-x\x00")
+
+	s := NewSupervisor(NewReal(Paths{Dnsmasq: "/usr/sbin/dnsmasq"}), Dnsmasq, args, slog.New(slog.DiscardHandler)).
+		IdentifyBy("--keep-in-foreground", "--interface=arilbox0")
+	s.procRoot = root
+	var sent []string
+	s.signal = func(pid int, sig syscall.Signal) error {
+		sent = append(sent, fmt.Sprintf("%d:%s", pid, sig))
+		if err := os.WriteFile(fmt.Sprintf("%s/%d/cmdline", root, pid), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}
+	s.killStale(context.Background())
+	if want := []string{"100:terminated"}; !slices.Equal(sent, want) {
+		t.Errorf("signals = %v, want %v", sent, want)
+	}
+}

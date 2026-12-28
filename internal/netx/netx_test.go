@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -100,8 +101,15 @@ func TestDnsmasqArgs(t *testing.T) {
 		"--dhcp-authoritative",
 		"--dhcp-leasefile=/var/lib/arilbox/dnsmasq/arilbox0.leases",
 	}
-	if diff := cmp.Diff(want, mustConfig(t, "10.88.0.1/24").DnsmasqArgs()); diff != "" {
+	c := mustConfig(t, "10.88.0.1/24")
+	if diff := cmp.Diff(want, c.DnsmasqArgs()); diff != "" {
 		t.Errorf("args (-want +got):\n%s", diff)
+	}
+	// The identifying args are among the real ones, or no leftover could match.
+	for _, k := range c.DnsmasqIdentity() {
+		if !slices.Contains(want, k) {
+			t.Errorf("identity arg %q is not a dnsmasq arg", k)
+		}
 	}
 }
 

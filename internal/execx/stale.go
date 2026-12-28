@@ -17,15 +17,17 @@ import (
 // sent SIGKILL.
 const staleGrace = 5 * time.Second
 
-// killStale stops leftover copies of the supervised program: processes whose
-// command line is exactly this program with exactly these arguments. They are
+// killStale stops leftover copies of the supervised program: processes
+// running this program with exactly these arguments, or with every argument
+// set by IdentifyBy. They are
 // left behind when an earlier daemon was killed hard (SIGKILL, a closed
 // terminal), and they keep the ports the new child needs. A parent-death
 // signal cannot prevent this: dnsmasq drops privileges, and Linux clears the
 // parent-death signal when a process changes its credentials.
 //
-// Matching on the full argument list (for dnsmasq: our bridge and our lease
-// file) means no other instance of the program is ever touched.
+// Matching on the full argument list, or on identifying arguments (for
+// dnsmasq: our bridge and its address), means no other instance of the
+// program is ever touched.
 func (s *Supervisor) killStale(ctx context.Context) {
 	path := s.runner.paths[s.program]
 	for _, pid := range s.findStale(path) {
@@ -46,7 +48,7 @@ func (s *Supervisor) killStale(ctx context.Context) {
 	}
 }
 
-// findStale lists the PIDs in procRoot running path with exactly s.args.
+// findStale lists the PIDs in procRoot that are leftover copies (matches).
 func (s *Supervisor) findStale(path string) []int {
 	if path == "" {
 		return nil
@@ -70,8 +72,8 @@ func (s *Supervisor) findStale(path string) []int {
 }
 
 // matches reports whether pid's command line is path (or the program's name)
-// followed by exactly s.args. A zombie has an empty command line and never
-// matches.
+// followed by exactly s.args, or, with IdentifyBy, by arguments that include
+// every key. A zombie has an empty command line and never matches.
 func (s *Supervisor) matches(pid int, path string) bool {
 	b, err := os.ReadFile(filepath.Join(s.procRoot, strconv.Itoa(pid), "cmdline"))
 	if err != nil || len(b) == 0 {
@@ -81,13 +83,18 @@ func (s *Supervisor) matches(pid int, path string) bool {
 	if a0 := string(argv[0]); a0 != path && a0 != s.program.String() {
 		return false
 	}
+	if len(s.staleKeys) > 0 {
+		return !slices.ContainsFunc(s.staleKeys, func(k string) bool {
+			return !slices.ContainsFunc(argv[1:], func(a []byte) bool { return string(a) == k })
+		})
+	}
 	if len(argv)-1 != len(s.args) {
 		return false
 	}
 	return slices.EqualFunc(argv[1:], s.args, func(a []byte, b string) bool { return string(a) == b })
 }
 
-// waitGone polls until pid no longer runs path with s.args, for at most d.
+// waitGone polls until pid is no longer a leftover copy, for at most d.
 func (s *Supervisor) waitGone(ctx context.Context, pid int, path string, d time.Duration) bool {
 	deadline := time.Now().Add(d)
 	for {
