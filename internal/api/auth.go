@@ -22,7 +22,7 @@ const SessionCookie = "arilbox_session"
 type AuthService interface {
 	SetupNeeded(ctx context.Context) (bool, error)
 	Setup(ctx context.Context, token string, username core.Username, password string) (auth.User, string, error)
-	Login(ctx context.Context, username, password string) (auth.User, string, error)
+	Login(ctx context.Context, username, password, code string) (auth.User, string, error)
 	Session(ctx context.Context, token string) (auth.User, error)
 	Logout(ctx context.Context, token string) error
 	ChangePassword(ctx context.Context, userID int64, current, newPassword, keepToken string) error
@@ -30,6 +30,11 @@ type AuthService interface {
 	CreateToken(ctx context.Context, userID int64, name string, expires *time.Time) (auth.Token, string, error)
 	Tokens(ctx context.Context, userID int64) ([]auth.Token, error)
 	DeleteToken(ctx context.Context, userID, id int64) error
+	TOTPStatus(ctx context.Context, userID int64) (auth.TOTPStatus, error)
+	BeginTOTP(ctx context.Context, userID int64, label string) (auth.TOTPSetup, error)
+	EnableTOTP(ctx context.Context, userID int64, code, keepToken string) ([]string, error)
+	DisableTOTP(ctx context.Context, userID int64, password, code string) error
+	RegenerateRecoveryCodes(ctx context.Context, userID int64, code string) ([]string, error)
 }
 
 // Auditor records audit entries.
@@ -309,6 +314,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 type loginRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	Code     string `json:"code"` // two-factor code or recovery code, when 2FA is on
 }
 
 // handleLogin serves POST /api/v1/auth/login.
@@ -321,9 +327,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
-	u, token, err := s.auth.Login(r.Context(), req.Username, req.Password)
+	u, token, err := s.auth.Login(r.Context(), req.Username, req.Password, req.Code)
 	if err != nil {
-		if errors.Is(err, auth.ErrInvalidCredentials) {
+		// A correct password without code is not a failure; a wrong code is.
+		if errors.Is(err, auth.ErrInvalidCredentials) || errors.Is(err, auth.ErrInvalidCode) {
 			s.limiter.Fail(clientIP(r))
 			// Only a well-formed name is recorded, so the audit log never
 			// holds a password typed into the username field by mistake.

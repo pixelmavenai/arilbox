@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/pixelmavenai/arilbox/internal/api"
+	"github.com/pixelmavenai/arilbox/internal/db"
 	"github.com/pixelmavenai/arilbox/internal/hostinfo"
 	"github.com/pixelmavenai/arilbox/internal/tlsx"
 )
@@ -206,5 +207,51 @@ func TestSetupURL(t *testing.T) {
 		if got := setupURL(bind, "T"); got != want {
 			t.Errorf("setupURL(%q) = %q, want %q", bind, got, want)
 		}
+	}
+}
+
+func TestReset2FA(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("[paths]\ndata_dir = \""+dir+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.Open(ctx, filepath.Join(dir, "arilbox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO users (username, password_hash, created_at, updated_at, totp_secret)
+		VALUES ('admin', 'x', '2026-12-29T00:00:00.000000000Z', '2026-12-29T00:00:00.000000000Z', 'sealed:v1:abc')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+
+	var out bytes.Buffer
+	if err := run(ctx, []string{"reset-2fa", "--config", cfgPath}, &out); err != nil {
+		t.Fatalf("reset-2fa: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "is off") {
+		t.Errorf("output = %q", out.String())
+	}
+	conn, err = db.Open(ctx, filepath.Join(dir, "arilbox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	var on int
+	var action string
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE totp_secret IS NOT NULL`).Scan(&on); err != nil || on != 0 {
+		t.Errorf("users with 2FA after reset: %d, %v", on, err)
+	}
+	if err := conn.QueryRowContext(ctx, `SELECT action FROM audit_log ORDER BY id DESC LIMIT 1`).Scan(&action); err != nil || action != "auth.totp_reset" {
+		t.Errorf("audit action = %q, %v", action, err)
+	}
+	out.Reset()
+	if err := run(ctx, []string{"reset-2fa", "--config", cfgPath}, &out); err != nil || !strings.Contains(out.String(), "was not on") {
+		t.Errorf("second reset: %v, %q", err, out.String())
+	}
+	if err := run(ctx, []string{"reset-2fa", "extra"}, &out); err == nil {
+		t.Error("reset-2fa with an argument succeeded")
 	}
 }

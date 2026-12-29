@@ -182,11 +182,11 @@ func TestLogin(t *testing.T) {
 	setUp(t, s)
 	ctx := context.Background()
 	for _, tc := range []struct{ user, pw string }{{"admin", "wrong password"}, {"nobody", goodPassword}, {"", ""}} {
-		if _, _, err := s.Login(ctx, tc.user, tc.pw); !errors.Is(err, ErrInvalidCredentials) {
+		if _, _, err := s.Login(ctx, tc.user, tc.pw, ""); !errors.Is(err, ErrInvalidCredentials) {
 			t.Errorf("Login(%q, %q) error = %v, want ErrInvalidCredentials", tc.user, tc.pw, err)
 		}
 	}
-	u, tok, err := s.Login(ctx, "admin", goodPassword)
+	u, tok, err := s.Login(ctx, "admin", goodPassword, "")
 	if err != nil || u.Username != "admin" || tok == "" {
 		t.Fatalf("Login = %+v, %q, %v", u, tok, err)
 	}
@@ -253,7 +253,7 @@ func TestLoginPrunesExpiredSessions(t *testing.T) {
 	s, c := newService(t)
 	setUp(t, s)
 	c.add(IdleTimeout + time.Minute)
-	if _, _, err := s.Login(context.Background(), "admin", goodPassword); err != nil {
+	if _, _, err := s.Login(context.Background(), "admin", goodPassword, ""); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -266,7 +266,7 @@ func TestChangePassword(t *testing.T) {
 	s, _ := newService(t)
 	ctx := context.Background()
 	keep := setUp(t, s)
-	_, other, err := s.Login(ctx, "admin", goodPassword)
+	_, other, err := s.Login(ctx, "admin", goodPassword, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,10 +287,10 @@ func TestChangePassword(t *testing.T) {
 	if _, err := s.Session(ctx, other); !errors.Is(err, ErrNoSession) {
 		t.Errorf("other session survived: %v", err)
 	}
-	if _, _, err := s.Login(ctx, "admin", goodPassword); !errors.Is(err, ErrInvalidCredentials) {
+	if _, _, err := s.Login(ctx, "admin", goodPassword, ""); !errors.Is(err, ErrInvalidCredentials) {
 		t.Error("old password still works")
 	}
-	if _, _, err := s.Login(ctx, "admin", newPassword); err != nil {
+	if _, _, err := s.Login(ctx, "admin", newPassword, ""); err != nil {
 		t.Errorf("new password: %v", err)
 	}
 }

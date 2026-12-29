@@ -155,6 +155,11 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("GET /api/v1/auth/tokens", s.protected(s.sessionOnly(s.handleTokenList)))
 		s.mux.HandleFunc("POST /api/v1/auth/tokens", s.sessionMutating("auth.token_create", s.handleTokenCreate))
 		s.mux.HandleFunc("DELETE /api/v1/auth/tokens/{id}", s.sessionMutating("auth.token_delete", s.handleTokenDelete))
+		s.mux.HandleFunc("GET /api/v1/auth/totp", s.protected(s.sessionOnly(s.handleTOTPStatus)))
+		s.mux.HandleFunc("POST /api/v1/auth/totp/setup", s.sessionMutating("auth.totp_setup", s.handleTOTPSetup))
+		s.mux.HandleFunc("POST /api/v1/auth/totp/enable", s.sessionMutating("auth.totp_enable", s.handleTOTPEnable))
+		s.mux.HandleFunc("POST /api/v1/auth/totp/disable", s.sessionMutating("auth.totp_disable", s.handleTOTPDisable))
+		s.mux.HandleFunc("POST /api/v1/auth/totp/recovery-codes", s.sessionMutating("auth.totp_recovery_codes", s.handleTOTPRecoveryCodes))
 	}
 	s.mux.HandleFunc("GET /api/v1/host", s.protected(s.handleHost))
 	s.mux.HandleFunc("GET /api/v1/host/capabilities", s.protected(s.handleCapabilities))

@@ -14,6 +14,7 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/auth"
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/db"
+	"github.com/pixelmavenai/arilbox/internal/secrets"
 )
 
 const testPassword = "correct horse battery"
@@ -41,7 +42,11 @@ func (ts *testServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // and a session token is returned.
 func newAuth(t *testing.T, conn *sql.DB, setup bool) (*auth.Service, string) {
 	t.Helper()
-	svc, err := auth.New(context.Background(), conn, auth.Options{Params: fastParams})
+	sealer, err := secrets.NewSealer(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := auth.New(context.Background(), conn, auth.Options{Params: fastParams, Sealer: sealer})
 	if err != nil {
 		t.Fatal(err)
 	}

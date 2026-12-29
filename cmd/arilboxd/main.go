@@ -56,8 +56,12 @@ func main() {
 	}
 }
 
-// run parses flags, sets up logging and serves until ctx is cancelled.
+// run parses flags, sets up logging and serves until ctx is cancelled. The
+// command "reset-2fa" instead turns two-factor authentication off.
 func run(ctx context.Context, args []string, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "reset-2fa" {
+		return runReset2FA(ctx, args[1:], stderr)
+	}
 	fs := flag.NewFlagSet("arilboxd", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	configPath := fs.String("config", defaultConfigPath, "path to config.toml")
@@ -245,7 +249,7 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.Server.Bind, err)
 	}
-	authn, err := auth.New(ctx, conn, auth.Options{})
+	authn, err := auth.New(ctx, conn, auth.Options{Sealer: sealer})
 	if err != nil {
 		return err
 	}

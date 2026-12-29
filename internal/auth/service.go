@@ -10,11 +10,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/db"
+	"github.com/pixelmavenai/arilbox/internal/secrets"
 )
 
 // Errors returned by Service.
@@ -44,6 +46,8 @@ type User struct {
 type Options struct {
 	Params Params           // argon2id cost; zero means DefaultParams
 	Now    func() time.Time // nil means time.Now
+	// Sealer encrypts TOTP secrets; nil turns two-factor setup off.
+	Sealer *secrets.Sealer
 }
 
 // Service manages users, sessions and the first-run setup token.
@@ -51,6 +55,7 @@ type Service struct {
 	db     *sql.DB
 	params Params
 	now    func() time.Time
+	sealer *secrets.Sealer
 
 	mu         sync.Mutex
 	setupToken string // non-empty while setup is needed; memory only
@@ -68,7 +73,7 @@ func New(ctx context.Context, conn *sql.DB, opts Options) (*Service, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	s := &Service{db: conn, params: opts.Params, now: opts.Now}
+	s := &Service{db: conn, params: opts.Params, now: opts.Now, sealer: opts.Sealer}
 	needed, err := s.SetupNeeded(ctx)
 	if err != nil {
 		return nil, err
@@ -177,15 +182,19 @@ func insertSession(ctx context.Context, x execer, userID int64, now time.Time) (
 }
 
 // Login checks the credentials and returns a new session token. Unknown
-// users and wrong passwords give the same error after the same work.
-func (s *Service) Login(ctx context.Context, username, password string) (User, string, error) {
+// users and wrong passwords give the same error after the same work. With
+// two-factor authentication on, a correct password without code is
+// ErrTOTPRequired and a wrong or reused code ErrInvalidCode; code may be a
+// current TOTP code or an unused recovery code.
+func (s *Service) Login(ctx context.Context, username, password, code string) (User, string, error) {
 	var (
 		u       User
 		hash    string
 		created string
+		totp    sql.NullString
 	)
-	err := s.db.QueryRowContext(ctx, `SELECT id, username, password_hash, created_at FROM users WHERE username = ?`, username).
-		Scan(&u.ID, &u.Username, &hash, &created)
+	err := s.db.QueryRowContext(ctx, `SELECT id, username, password_hash, created_at, totp_secret FROM users WHERE username = ?`, username).
+		Scan(&u.ID, &u.Username, &hash, &created, &totp)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		_, _ = VerifyPassword(s.dummy(), password)
@@ -199,6 +208,14 @@ func (s *Service) Login(ctx context.Context, username, password string) (User, s
 	}
 	if !ok {
 		return User{}, "", ErrInvalidCredentials
+	}
+	if totp.Valid {
+		if strings.TrimSpace(code) == "" {
+			return User{}, "", ErrTOTPRequired
+		}
+		if err := s.checkSecondFactor(ctx, u.ID, code); err != nil {
+			return User{}, "", err
+		}
 	}
 	if u.CreatedAt, err = db.ParseTime(created); err != nil {
 		return User{}, "", err

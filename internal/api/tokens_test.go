@@ -151,7 +151,7 @@ func TestAPITokenBadCredentials(t *testing.T) {
 // newAuthSession logs in again and returns the new session cookie.
 func newAuthSession(t *testing.T, f *apiFixture) (string, string) {
 	t.Helper()
-	_, tok, err := f.srv.authn.Login(t.Context(), "admin", testPassword)
+	_, tok, err := f.srv.authn.Login(t.Context(), "admin", testPassword, "")
 	if err != nil {
 		t.Fatal(err)
 	}
