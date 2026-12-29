@@ -72,7 +72,7 @@ arilbox/
 
 ## Current status
 
-- **Milestone:** v1.0 — Debian package and docs (see `SPEC.md` §19 for scope and acceptance criteria).
+- **Milestone:** M6 (v1.x) — TOTP 2FA, API tokens, scheduled backups, metrics graphs (see `SPEC.md` §19). v1.0.0 is released (tag `v1.0.0`).
 - Work milestone by milestone. Do not start features from a later milestone unless asked.
 - When a milestone's acceptance criteria pass, update this line.
 
