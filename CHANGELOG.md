@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 — unreleased
+## 1.1.0 — 2026-12-29
 
 - **API tokens** for scripts and automation (**Settings → API tokens**): sent as
   `Authorization: Bearer arb_…`, shown once, optional expiry, revocable, and named in the audit
@@ -9,7 +9,8 @@
   one-time recovery codes, and `arilboxd reset-2fa` on the server for a locked-out admin.
 - Fixes: app settings reject tabs and control characters (a pasted URL with a tab broke Open
   WebUI's Ollama URL); a leftover dnsmasq for the Arilbox bridge is stopped at start even if its
-  lease file differs; CPU time under a minute shows tenths of a second.
+  lease file differs; CPU time under a minute shows tenths of a second; development packages
+  report their package version.
 
 ## 1.0.0 — 2026-12-29
 
