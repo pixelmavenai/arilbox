@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0 — unreleased
+
+- **API tokens** for scripts and automation (**Settings → API tokens**): sent as
+  `Authorization: Bearer arb_…`, shown once, optional expiry, revocable, and named in the audit
+  log. Tokens cannot log out, change the password, manage tokens or change two-factor settings.
+- **Two-factor authentication** (TOTP) with any authenticator app: setup with a QR code, 10
+  one-time recovery codes, and `arilboxd reset-2fa` on the server for a locked-out admin.
+- Fixes: app settings reject tabs and control characters (a pasted URL with a tab broke Open
+  WebUI's Ollama URL); a leftover dnsmasq for the Arilbox bridge is stopped at start even if its
+  lease file differs; CPU time under a minute shows tenths of a second.
+
 ## 1.0.0 — 2026-12-29
 
 First release.

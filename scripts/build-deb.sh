@@ -10,8 +10,10 @@
 # uncommitted changes are never packaged (a warning says so), and the binary's
 # version stamp is clean. If HEAD is tagged vX.Y.Z the package is X.Y.Z and
 # the binary reports vX.Y.Z. Otherwise it is a development build
-# <next>~dev+<UTC date>.<commit> (next: ARILBOX_NEXT_VERSION, default 1.0.0),
-# which sorts before X.Y.Z.
+# <next>~dev+<UTC date>.<commit>, which sorts after the last release and
+# before <next>. <next> is ARILBOX_NEXT_VERSION, or the newest release tag
+# reachable from HEAD with its minor version raised (v1.0.0 → 1.1.0), or
+# 1.0.0 without any tag.
 #
 # The Maintainer field defaults to the GitHub no-reply address; set
 # DEB_MAINTAINER="Name <email>" to change it.
@@ -40,7 +42,16 @@ if [ -n "$tag" ]; then
   version=${tag#v}
   release=1
 else
-  version="${ARILBOX_NEXT_VERSION:-1.0.0}~dev+$(date -u +%Y%m%d%H%M%S).$commit"
+  next=${ARILBOX_NEXT_VERSION:-}
+  if [ -z "$next" ]; then
+    last=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || true)
+    if [[ $last =~ ^v([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
+      next="${BASH_REMATCH[1]}.$((BASH_REMATCH[2] + 1)).0"
+    else
+      next=1.0.0
+    fi
+  fi
+  version="$next~dev+$(date -u +%Y%m%d%H%M%S).$commit"
   release=0
 fi
 [[ $version =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || die "bad version $version"
