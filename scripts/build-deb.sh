@@ -73,7 +73,10 @@ cd "$SRC"
 [ -s "$OUT/bundled.json" ] || die "the web build did not list its bundled packages"
 
 install -d -m 0755 "$ROOT/usr/sbin"
-CGO_ENABLED=1 go build -trimpath -buildvcs=true -ldflags="-s -w" -o "$ROOT/usr/sbin/arilboxd" ./cmd/arilboxd
+ldflags="-s -w"
+# A release reports its tag (from the module version); a dev build its package version.
+[ "$release" = 1 ] || ldflags="$ldflags -X main.packageVersion=$version"
+CGO_ENABLED=1 go build -trimpath -buildvcs=true -ldflags="$ldflags" -o "$ROOT/usr/sbin/arilboxd" ./cmd/arilboxd
 if [ "$release" = 1 ]; then
   built=$(go version -m "$ROOT/usr/sbin/arilboxd" | awk '$1 == "mod" { print $3; exit }')
   [ "$built" = "$tag" ] || die "binary reports version $built, expected $tag"

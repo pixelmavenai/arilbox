@@ -364,7 +364,16 @@ func setupURL(bind, token string) string {
 // buildVersion reports the module version stamped by the Go toolchain (a tag,
 // or a pseudo-version with "+dirty" for modified checkouts). For builds
 // without VCS stamping it falls back to the short VCS revision, if any.
+// packageVersion is set by scripts/build-deb.sh for development packages
+// (-X main.packageVersion=1.1.0~dev+…), so the binary reports the same
+// version as its package instead of Go's pseudo-version (v1.0.1-0.…). It
+// is only ever written by the linker.
+var packageVersion string
+
 func buildVersion() string {
+	if packageVersion != "" {
+		return "v" + packageVersion
+	}
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "unknown"
