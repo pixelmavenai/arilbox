@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -45,7 +46,11 @@ func TestOpenFileIsIdempotentAndWAL(t *testing.T) {
 		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&versions); err != nil {
 			t.Fatal(err)
 		}
-		if want := 6; versions != want {
+		entries, err := fs.Glob(migrations, "migrations/*.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := len(entries); versions != want {
 			t.Errorf("open #%d: %d migrations recorded, want %d", i+1, versions, want)
 		}
 		_ = conn.Close()

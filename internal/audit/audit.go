@@ -15,6 +15,7 @@ import (
 type Entry struct {
 	Time      time.Time
 	Username  string // "" when not logged in
+	Token     string // name of the API token used; "" for a browser session
 	Action    string // e.g. "auth.login", "container.create"
 	Target    string // e.g. a container name
 	Remote    string // client IP
@@ -42,9 +43,9 @@ func (l *Log) Record(ctx context.Context, e Entry) error {
 		e.Time = l.now()
 	}
 	if _, err := l.db.ExecContext(ctx, `
-		INSERT INTO audit_log (time, username, action, target, remote, request_id, status)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		db.FormatTime(e.Time), e.Username, e.Action, e.Target, e.Remote, e.RequestID, e.Status); err != nil {
+		INSERT INTO audit_log (time, username, token, action, target, remote, request_id, status)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		db.FormatTime(e.Time), e.Username, e.Token, e.Action, e.Target, e.Remote, e.RequestID, e.Status); err != nil {
 		return fmt.Errorf("record audit entry %s: %w", e.Action, err)
 	}
 	return nil
@@ -54,7 +55,7 @@ func (l *Log) Record(ctx context.Context, e Entry) error {
 // audit view).
 func (l *Log) Recent(ctx context.Context, limit int) ([]Entry, error) {
 	rows, err := l.db.QueryContext(ctx, `
-		SELECT time, username, action, target, remote, request_id, status
+		SELECT time, username, token, action, target, remote, request_id, status
 		FROM audit_log ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list audit entries: %w", err)
@@ -64,7 +65,7 @@ func (l *Log) Recent(ctx context.Context, limit int) ([]Entry, error) {
 	for rows.Next() {
 		var e Entry
 		var t string
-		if err := rows.Scan(&t, &e.Username, &e.Action, &e.Target, &e.Remote, &e.RequestID, &e.Status); err != nil {
+		if err := rows.Scan(&t, &e.Username, &e.Token, &e.Action, &e.Target, &e.Remote, &e.RequestID, &e.Status); err != nil {
 			return nil, fmt.Errorf("scan audit entry: %w", err)
 		}
 		if e.Time, err = db.ParseTime(t); err != nil {

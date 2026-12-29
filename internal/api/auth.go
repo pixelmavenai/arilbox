@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pixelmavenai/arilbox/internal/audit"
@@ -25,6 +26,10 @@ type AuthService interface {
 	Session(ctx context.Context, token string) (auth.User, error)
 	Logout(ctx context.Context, token string) error
 	ChangePassword(ctx context.Context, userID int64, current, newPassword, keepToken string) error
+	TokenUser(ctx context.Context, secret string) (auth.User, auth.Token, error)
+	CreateToken(ctx context.Context, userID int64, name string, expires *time.Time) (auth.Token, string, error)
+	Tokens(ctx context.Context, userID int64) ([]auth.Token, error)
+	DeleteToken(ctx context.Context, userID, id int64) error
 }
 
 // Auditor records audit entries.
@@ -34,14 +39,21 @@ type Auditor interface {
 
 var (
 	errUnauthorized  = &apiError{http.StatusUnauthorized, "unauthorized", "Log in first"}
+	errBadToken      = &apiError{http.StatusUnauthorized, "unauthorized", "The API token is invalid, expired or revoked"}
+	errSessionOnly   = &apiError{http.StatusForbidden, "session_required", "This needs a browser session; API tokens cannot do it"}
 	errWrongPassword = &apiError{http.StatusBadRequest, "wrong_password", "The current password is wrong"}
 )
 
-// session is the authenticated caller, stored in the request context.
+// session is the authenticated caller, stored in the request context:
+// a browser session (token is the cookie value) or an API token (apiToken
+// is its name, token is empty).
 type session struct {
-	user  auth.User
-	token string
+	user     auth.User
+	token    string
+	apiToken string
 }
+
+func (s session) viaAPIToken() bool { return s.apiToken != "" }
 
 type sessionKey struct{}
 
@@ -84,7 +96,36 @@ func (s *Server) protected(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// bearerToken returns the token of an "Authorization: Bearer" header.
+func bearerToken(r *http.Request) (string, bool) {
+	scheme, tok, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return "", false
+	}
+	return strings.TrimSpace(tok), true
+}
+
+// checkSession authenticates the request: an API token in the Authorization
+// header if there is one (a bad token is 401, never a fallback to the
+// cookie), else the session cookie.
 func (s *Server) checkSession(w http.ResponseWriter, r *http.Request) (session, bool) {
+	if secret, ok := bearerToken(r); ok {
+		if s.auth == nil {
+			s.writeError(w, r, errUnauthorized)
+			return session{}, false
+		}
+		u, t, err := s.auth.TokenUser(r.Context(), secret)
+		switch {
+		case errors.Is(err, auth.ErrNoToken):
+			w.Header().Set("WWW-Authenticate", `Bearer realm="arilbox"`)
+			s.writeError(w, r, errBadToken)
+			return session{}, false
+		case err != nil:
+			s.writeError(w, r, err)
+			return session{}, false
+		}
+		return session{user: u, apiToken: t.Name}, true
+	}
 	c, err := r.Cookie(SessionCookie)
 	if err != nil || s.auth == nil {
 		s.writeError(w, r, errUnauthorized)
@@ -103,9 +144,39 @@ func (s *Server) checkSession(w http.ResponseWriter, r *http.Request) (session, 
 }
 
 // mutating wraps POST/PATCH/PUT/DELETE endpoints that need a session: CSRF
-// header, then session, then the handler, then an audit entry.
+// header, then session, then the handler, then an audit entry. A request
+// with an API token needs no CSRF header: browsers never add an
+// Authorization header by themselves, so it cannot be forged cross-site.
 func (s *Server) mutating(action string, h http.HandlerFunc) http.HandlerFunc {
-	return s.csrf(s.protected(s.audited(action, h)))
+	return s.csrfUnlessBearer(s.protected(s.audited(action, h)))
+}
+
+// sessionMutating is mutating for actions that only a browser session may
+// take (logout, password, API tokens, 2FA): a stolen API token must not be
+// able to lock the owner out or mint more tokens.
+func (s *Server) sessionMutating(action string, h http.HandlerFunc) http.HandlerFunc {
+	return s.mutating(action, s.sessionOnly(h))
+}
+
+// sessionOnly refuses requests authenticated by an API token.
+func (s *Server) sessionOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if sess, ok := sessionFrom(r.Context()); !ok || sess.viaAPIToken() {
+			s.writeError(w, r, errSessionOnly)
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (s *Server) csrfUnlessBearer(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := bearerToken(r); ok {
+			h(w, r)
+			return
+		}
+		s.csrf(h)(w, r)
+	}
 }
 
 // csrf requires the CSRF header (SPEC §12).
@@ -126,19 +197,23 @@ func (s *Server) audited(action string, h http.HandlerFunc) http.HandlerFunc {
 		ai := &auditInfo{target: r.PathValue("name")}
 		sw := &statusWriter{ResponseWriter: w}
 		h(sw, r.WithContext(context.WithValue(r.Context(), auditKey{}, ai)))
-		username := ""
+		username, token := "", ""
 		if sess, ok := sessionFrom(r.Context()); ok {
-			username = sess.user.Username
+			username, token = sess.user.Username, sess.apiToken
 		}
-		s.recordAudit(r, username, action, ai.target, sw.status)
+		s.recordAuditToken(r, username, token, action, ai.target, sw.status)
 	}
 }
 
 func (s *Server) recordAudit(r *http.Request, username, action, target string, status int) {
+	s.recordAuditToken(r, username, "", action, target, status)
+}
+
+func (s *Server) recordAuditToken(r *http.Request, username, token, action, target string, status int) {
 	if s.audit == nil {
 		return
 	}
-	e := audit.Entry{Username: username, Action: action, Target: target, Remote: clientIP(r),
+	e := audit.Entry{Username: username, Token: token, Action: action, Target: target, Remote: clientIP(r),
 		RequestID: requestIDFrom(r.Context()), Status: status}
 	// The request context may already be cancelled (client went away); the
 	// entry must still be written.

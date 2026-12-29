@@ -66,7 +66,7 @@ func (s *Server) handleContainerConsole(w http.ResponseWriter, r *http.Request) 
 	// errors instead of a failed handshake.
 	con, err := s.containers.Console(r.Context(), name, arilxc.TermSize{Cols: cols, Rows: rows})
 	if err != nil {
-		s.recordAudit(r, sess.user.Username, "container.console", name.String(), statusOf(err))
+		s.recordAuditToken(r, sess.user.Username, sess.apiToken, "container.console", name.String(), statusOf(err))
 		s.writeError(w, r, err)
 		return
 	}
@@ -75,12 +75,12 @@ func (s *Server) handleContainerConsole(w http.ResponseWriter, r *http.Request) 
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
 	if err != nil {
 		// Accept has written the response (403 for a foreign Origin).
-		s.recordAudit(r, sess.user.Username, "container.console", name.String(), http.StatusForbidden)
+		s.recordAuditToken(r, sess.user.Username, sess.apiToken, "container.console", name.String(), http.StatusForbidden)
 		s.log.WarnContext(r.Context(), "console handshake refused", slog.String("request_id", requestIDFrom(r.Context())),
 			slog.String("error", err.Error()))
 		return
 	}
-	s.recordAudit(r, sess.user.Username, "container.console", name.String(), http.StatusSwitchingProtocols)
+	s.recordAuditToken(r, sess.user.Username, sess.apiToken, "container.console", name.String(), http.StatusSwitchingProtocols)
 	ws.SetReadLimit(consoleReadLimit)
 	s.pumpConsole(r.Context(), ws, con)
 }
