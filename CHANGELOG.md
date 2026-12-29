@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 — unreleased
+
+- **History graphs** on the Dashboard (CPU, memory and, with an NVIDIA GPU, GPU use and GPU
+  memory) and on each container's Overview (CPU cores in use, memory against its limit), for the
+  last 1, 6 or 24 hours. Arilbox records one point a minute and keeps 24 hours; the history
+  survives restarts. Hover or use the arrow keys for exact values, or show it as a table.
+
 ## 1.1.0 — 2026-12-29
 
 - **API tokens** for scripts and automation (**Settings → API tokens**): sent as

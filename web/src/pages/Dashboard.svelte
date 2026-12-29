@@ -1,4 +1,5 @@
 <script lang="ts">
+  import MetricsPanel from '../components/MetricsPanel.svelte';
   import StateBadge from '../components/StateBadge.svelte';
   import { activity } from '../lib/activity.svelte';
   import {
@@ -185,6 +186,8 @@
     </ul>
   </section>
 </div>
+
+<MetricsPanel />
 
 <section class="card jobs">
   <h2>{t('dashboard.recentJobs')}</h2>

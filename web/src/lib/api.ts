@@ -19,6 +19,31 @@ export interface HostInfo {
   platform_version: string;
 }
 
+export type MetricsRange = '1h' | '6h' | '24h';
+
+export interface HostMetricsPoint {
+  t: string;
+  cpu_percent: number;
+  memory_used_bytes: number;
+  memory_total_bytes: number;
+  load1: number;
+  gpu_percent: number | null;
+  gpu_memory_used_bytes: number | null;
+  gpu_memory_total_bytes: number | null;
+}
+
+export interface ContainerMetricsPoint {
+  t: string;
+  cpu_cores: number;
+  memory_bytes: number;
+}
+
+export interface Metrics<P> {
+  range: MetricsRange;
+  step_seconds: number;
+  points: P[];
+}
+
 export interface HostStats {
   cpu_percent: number;
   memory_total_bytes: number;
@@ -317,6 +342,9 @@ export const api = {
   stats: () => request<HostStats>('GET', '/host/stats'),
   capabilities: () => request<Capabilities>('GET', '/host/capabilities'),
   gpus: () => request<{ gpus: GPU[] }>('GET', '/host/gpus'),
+  hostMetrics: (range: MetricsRange) => request<Metrics<HostMetricsPoint>>('GET', `/host/metrics?range=${range}`),
+  containerMetrics: (name: string, range: MetricsRange) =>
+    request<Metrics<ContainerMetricsPoint>>('GET', `/containers/${enc(name)}/metrics?range=${range}`),
 
   catalog: () => request<{ apps: CatalogApp[] }>('GET', '/catalog'),
   catalogApp: (id: string) => request<CatalogDetail>('GET', `/catalog/${enc(id)}`),

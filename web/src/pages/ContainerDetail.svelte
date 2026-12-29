@@ -2,6 +2,7 @@
   import Console from '../components/Console.svelte';
   import ContainerActions from '../components/ContainerActions.svelte';
   import LimitsForm from '../components/LimitsForm.svelte';
+  import MetricsPanel from '../components/MetricsPanel.svelte';
   import Snapshots from '../components/Snapshots.svelte';
   import StateBadge from '../components/StateBadge.svelte';
   import { activity } from '../lib/activity.svelte';
@@ -110,6 +111,9 @@
         {#if c.description}<dt>{t('detail.description')}</dt><dd>{c.description}</dd>{/if}
       </dl>
     </section>
+    {#key c.name}
+      <MetricsPanel container={c.name} memoryLimit={c.limits.memory_mb * 1024 ** 2} />
+    {/key}
     <section class="card">
       <h2>{t('detail.volumes')}</h2>
       {#if c.volumes.length === 0}
