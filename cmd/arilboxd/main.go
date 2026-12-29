@@ -35,6 +35,7 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/hostinfo"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
 	"github.com/pixelmavenai/arilbox/internal/netx"
+	"github.com/pixelmavenai/arilbox/internal/secrets"
 	"github.com/pixelmavenai/arilbox/internal/storage"
 	"github.com/pixelmavenai/arilbox/internal/tlsx"
 	"github.com/pixelmavenai/arilbox/web"
@@ -199,11 +200,11 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 		log.Warn("some catalog apps are invalid and were left out", slog.String("dir", cfg.Paths.CatalogDir), slog.Any("error", err))
 	}
 	log.Info("app catalog loaded", slog.String("dir", cfg.Paths.CatalogDir), slog.Int("apps", len(appCatalog.List())))
-	secretKey, err := catalog.LoadOrCreateKey(filepath.Join(cfg.Paths.DataDir, "secret.key"))
+	secretKey, err := secrets.LoadOrCreateKey(filepath.Join(cfg.Paths.DataDir, "secret.key"))
 	if err != nil {
 		return err
 	}
-	sealer, err := catalog.NewSealer(secretKey)
+	sealer, err := secrets.NewSealer(secretKey)
 	if err != nil {
 		return err
 	}

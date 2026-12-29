@@ -16,6 +16,7 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/db"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
+	"github.com/pixelmavenai/arilbox/internal/secrets"
 	"github.com/pixelmavenai/arilbox/internal/storage/storagetest"
 )
 
@@ -175,7 +176,7 @@ func newAppsFixture(t *testing.T) *appsFixture {
 		GPUAvailable: func(context.Context) bool { return f.gpu.Load() },
 	})
 	key := make([]byte, 32)
-	sealer, _ := NewSealer(key)
+	sealer, _ := secrets.NewSealer(key)
 	f.apps = NewApps(Options{
 		Catalog: func() *Catalog { return f.catalog.Load() }, Containers: f.containers, Backend: f.mock,
 		Storage: f.storage, Jobs: runner, Store: f.store, Sealer: sealer,
@@ -280,7 +281,7 @@ func TestInstall(t *testing.T) {
 		t.Error("secret setting returned")
 	}
 	r, _ := f.store.get(ctx, "site")
-	if !strings.HasPrefix(r.Settings["API_KEY"], sealedPrefix) || strings.Contains(r.Settings["API_KEY"], "key-123") {
+	if !strings.HasPrefix(r.Settings["API_KEY"], "sealed:v1:") || strings.Contains(r.Settings["API_KEY"], "key-123") {
 		t.Errorf("secret stored as %q", r.Settings["API_KEY"])
 	}
 	if c, _ := f.containers.Get(ctx, cn(t, "site")); c.AppID != "web" || c.Template != AppRunnerName {

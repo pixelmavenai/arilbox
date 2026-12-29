@@ -15,6 +15,7 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/containers"
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
+	"github.com/pixelmavenai/arilbox/internal/secrets"
 )
 
 // Job kinds of app operations.
@@ -71,7 +72,7 @@ type Options struct {
 	Storage      Snapshotter
 	Jobs         Runner
 	Store        *Store
-	Sealer       *Sealer
+	Sealer       *secrets.Sealer
 	GPUAvailable func(ctx context.Context) bool // nil means no GPU
 	Capacity     Capacity                       // nil skips the capacity check
 	Pool         string                         // pool for app containers and the template ("" = default)

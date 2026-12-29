@@ -1,4 +1,7 @@
-package catalog
+// Package secrets encrypts secrets at rest with the daemon's key
+// (<data_dir>/secret.key): secret app settings, TOTP secrets and backup
+// target credentials.
+package secrets
 
 import (
 	"crypto/aes"
@@ -16,9 +19,10 @@ import (
 // sealedPrefix marks a sealed value (format version 1).
 const sealedPrefix = "sealed:v1:"
 
-// Sealer encrypts secret app settings at rest (SPEC §11.2) with
-// AES-256-GCM. The associated data binds a value to its app and key, so a
-// sealed value cannot be moved to another setting.
+// Sealer encrypts secrets at rest (SPEC §11.2, §12) with AES-256-GCM. The
+// associated data binds a value to its scope and name (for app settings:
+// the app and the setting key), so a sealed value cannot be moved to
+// another place.
 type Sealer struct {
 	aead cipher.AEAD
 }
@@ -78,18 +82,18 @@ func LoadOrCreateKey(path string) ([]byte, error) {
 	return key, nil
 }
 
-func aad(app, key string) []byte { return []byte(app + "\x00" + key) }
+func aad(scope, name string) []byte { return []byte(scope + "\x00" + name) }
 
-// Seal encrypts value for setting key of app.
-func (s *Sealer) Seal(app, key, value string) string {
+// Seal encrypts value for name in scope.
+func (s *Sealer) Seal(scope, name, value string) string {
 	nonce := make([]byte, s.aead.NonceSize())
 	_, _ = rand.Read(nonce)
-	ct := s.aead.Seal(nonce, nonce, []byte(value), aad(app, key))
+	ct := s.aead.Seal(nonce, nonce, []byte(value), aad(scope, name))
 	return sealedPrefix + base64.StdEncoding.EncodeToString(ct)
 }
 
-// Open decrypts a value sealed for setting key of app.
-func (s *Sealer) Open(app, key, sealed string) (string, error) {
+// Open decrypts a value sealed for name in scope.
+func (s *Sealer) Open(scope, name, sealed string) (string, error) {
 	b64, ok := strings.CutPrefix(sealed, sealedPrefix)
 	if !ok {
 		return "", errors.New("not a sealed value")
@@ -99,9 +103,9 @@ func (s *Sealer) Open(app, key, sealed string) (string, error) {
 		return "", errors.New("malformed sealed value")
 	}
 	n := s.aead.NonceSize()
-	pt, err := s.aead.Open(nil, raw[:n], raw[n:], aad(app, key))
+	pt, err := s.aead.Open(nil, raw[:n], raw[n:], aad(scope, name))
 	if err != nil {
-		return "", fmt.Errorf("open sealed setting %s of %s: %w", key, app, err)
+		return "", fmt.Errorf("open sealed %s of %s: %w", name, scope, err)
 	}
 	return string(pt), nil
 }

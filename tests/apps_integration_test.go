@@ -14,6 +14,7 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/catalog"
 	"github.com/pixelmavenai/arilbox/internal/containers"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
+	"github.com/pixelmavenai/arilbox/internal/secrets"
 )
 
 // webApp is a tiny test app: busybox httpd serving /etc on port 8080 from
@@ -74,7 +75,7 @@ func TestAppInstallUpdateRollback(t *testing.T) {
 	tpl := testName(t) // destroyed last: the app is a clone of it
 	var cat atomic.Pointer[catalog.Catalog]
 	cat.Store(loadCatalog(t, webApp("1.0.0", "/hostname")))
-	sealer, err := catalog.NewSealer(make([]byte, 32))
+	sealer, err := secrets.NewSealer(make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
