@@ -2,6 +2,7 @@
   import { api, errorText } from '../lib/api';
   import { t } from '../lib/i18n';
   import TokensCard from '../components/TokensCard.svelte';
+  import TwoFactorCard from '../components/TwoFactorCard.svelte';
 
   let current = $state('');
   let next = $state('');
@@ -68,6 +69,8 @@
   {#if done}<p class="notice" role="status">{t('settings.changed')}</p>{/if}
   <button type="submit" class="primary" disabled={busy}>{t('settings.submit')}</button>
 </form>
+
+<TwoFactorCard />
 
 <TokensCard />
 

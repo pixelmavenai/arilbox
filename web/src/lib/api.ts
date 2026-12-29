@@ -198,6 +198,12 @@ export interface CreateRequest {
   volumes?: VolumeRequest[];
 }
 
+/** Two-factor state of the logged-in user. */
+export interface TOTPStatus {
+  enabled: boolean;
+  recovery_codes_left: number;
+}
+
 /** An API token's metadata (SPEC §7.1); the secret is shown only on create. */
 export interface ApiToken {
   id: number;
@@ -292,7 +298,13 @@ export const api = {
   setupNeeded: () => request<{ needed: boolean }>('GET', '/setup'),
   setup: (token: string, username: string, password: string) =>
     request<{ user: User }>('POST', '/setup', { token, username, password }),
-  login: (username: string, password: string) => request<{ user: User }>('POST', '/auth/login', { username, password }),
+  login: (username: string, password: string, code?: string) =>
+    request<{ user: User }>('POST', '/auth/login', code ? { username, password, code } : { username, password }),
+  totp: () => request<TOTPStatus>('GET', '/auth/totp'),
+  totpSetup: () => request<{ secret: string; uri: string }>('POST', '/auth/totp/setup'),
+  totpEnable: (code: string) => request<{ recovery_codes: string[] }>('POST', '/auth/totp/enable', { code }),
+  totpDisable: (password: string, code: string) => request<void>('POST', '/auth/totp/disable', { password, code }),
+  totpRecoveryCodes: (code: string) => request<{ recovery_codes: string[] }>('POST', '/auth/totp/recovery-codes', { code }),
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<{ user: User }>('GET', '/auth/me'),
   changePassword: (current: string, next: string) => request<void>('POST', '/auth/password', { current, new: next }),

@@ -25,6 +25,22 @@ you stopped.
 | Job progress and errors | **Dashboard → Recent jobs**, or `GET /api/v1/jobs` |
 | Logins and every change | Table `audit_log` in `/var/lib/arilbox/arilbox.db` |
 
+## Two-factor authentication
+
+Under **Settings → Two-factor authentication**, choose **Set up**, scan the QR code with an
+authenticator app and enter the code it shows. You then get 10 recovery codes: save them (e.g.
+download the file) somewhere other than your phone. From then on, logging in asks for the current
+code from the app; a recovery code works instead, once each.
+
+If you lose both the phone and the recovery codes, turn two-factor authentication off on the
+server and log in with your password:
+
+```bash
+sudo arilboxd reset-2fa
+```
+
+This works while the service runs and is recorded in the audit log.
+
 ## API tokens
 
 For scripts and automation, create a token under **Settings → API tokens**. It is shown once;

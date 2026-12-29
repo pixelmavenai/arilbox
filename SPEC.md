@@ -372,6 +372,12 @@ Stable error codes (the UI translates by code; never rename one):
 | `invalid_credentials` | 401 | Login: unknown user or wrong password (never says which) |
 | `csrf_failed` | 403 | Missing `X-Arilbox-Request: 1` |
 | `session_required` | 403 | The action needs a browser session, not an API token |
+| `totp_required` | 401 | Login: the password is right; send `code` too |
+| `invalid_code` | 401 | Wrong, expired or already used two-factor or recovery code |
+| `totp_enabled` | 409 | 2FA is already on |
+| `totp_not_enabled` | 409 | 2FA is off |
+| `totp_no_setup` | 409 | Enable without a pending setup |
+| `totp_unavailable` | 503 | The daemon has no secret key to seal 2FA secrets |
 | `token_not_found` | 404 | No API token with that ID |
 | `token_exists` | 409 | The user has an API token with that name |
 | `too_many_tokens` | 409 | The user has 50 API tokens already |
@@ -396,13 +402,18 @@ Stable error codes (the UI translates by code; never rename one):
 |---|---|---|
 | GET | `/setup` | `{ "needed": bool }`; no session needed |
 | POST | `/setup` | `{ "token", "username", "password" }` → `201 { "user" }`, creates the admin and sets the session cookie; only while no user exists |
-| POST | `/auth/login` | `{ "username", "password" }` → `{ "user" }`, sets session cookie |
+| POST | `/auth/login` | `{ "username", "password", "code"? }` → `{ "user" }`, sets session cookie. With 2FA on, a correct password without `code` is `401 totp_required` (no session); `code` is a current TOTP code or an unused recovery code |
 | POST | `/auth/logout` | Ends session, clears the cookie → `204` |
 | GET | `/auth/me` | `{ "user": { "username", "created_at" } }` |
 | POST | `/auth/password` | Change password `{ "current", "new" }` → `204`; ends all other sessions (API tokens stay valid) |
 | GET | `/auth/tokens` | `{ "tokens": [ { "id", "name", "created_at", "expires_at", "last_used_at", "expired" } ] }`; `expires_at` and `last_used_at` may be `null`. Session only |
 | POST | `/auth/tokens` | `{ "name", "expires_at"? }` → `201 { "token", "secret" }`. The name is 1–64 characters without control characters and unique per user; `expires_at` (RFC 3339, future) or `null` for never. `secret` is shown only here. Session only |
 | DELETE | `/auth/tokens/{id}` | Revoke → `204`. Session only |
+| GET | `/auth/totp` | `{ "enabled", "recovery_codes_left" }`. Session only |
+| POST | `/auth/totp/setup` | New pending secret → `{ "secret", "uri" }` (base32 and `otpauth://totp/Arilbox:<user>@<host>?…`); replaces an earlier pending one; `409 totp_enabled` if on. Session only |
+| POST | `/auth/totp/enable` | `{ "code" }` from the pending secret → `{ "recovery_codes": [10] }` (shown once); ends the user's other sessions. Session only |
+| POST | `/auth/totp/disable` | `{ "password", "code" }` (TOTP or recovery code) → `204`; deletes the recovery codes. Session only |
+| POST | `/auth/totp/recovery-codes` | `{ "code" }` (a TOTP code, not a recovery code) → `{ "recovery_codes" }`; the old ones stop working. Session only |
 
 ### 7.2 Host
 
@@ -818,7 +829,15 @@ change the app's volumes (`400 not_implemented`); resource limits stay as instal
   `api_tokens`); the secret is returned once. At most 50 per user; optional expiry; `last_used_at`
   is updated at most once a minute. Audit entries made with a token name it (`audit_log.token`),
   and token creation and revocation are audited as `auth.token_create` and `auth.token_delete`.
-- Optional TOTP 2FA: **later** (M6).
+- Optional TOTP 2FA (M6): RFC 6238, HMAC-SHA1, 6 digits, 30 s steps, one step of clock skew
+  either way. The 160-bit secret is sealed with `secret.key` (§11.2). The last accepted step is
+  stored and claimed atomically, so a code works once. 10 recovery codes (50 random bits each,
+  `xxxxx-xxxxx`, case and dashes ignored) are stored as SHA-256 and work once each. Wrong codes
+  count against the login rate limit, also when enabling, disabling or regenerating; a correct
+  password without code does not. Enabling ends the user's other sessions. `arilboxd reset-2fa`
+  (root, works while the daemon runs) turns 2FA off for all users and is audited as
+  `auth.totp_reset`. The web UI shows the setup URI as a QR code (`qrcode-generator`, loaded only
+  on setup).
 
 ---
 
