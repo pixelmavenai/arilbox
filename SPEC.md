@@ -343,9 +343,16 @@ Base path: `/api/v1`. JSON in and out. Auth via session cookie (§12). Errors us
 
 Requests are decoded strictly: unknown fields, trailing data and bodies over 1 MiB are rejected
 with `400 invalid_request`. Every mutating request (`POST`, `PATCH`, `PUT`, `DELETE`) must send
-`X-Arilbox-Request: 1` (`403 csrf_failed` otherwise). Every endpoint except `GET /health`,
-`GET|POST /setup` and `POST /auth/login` needs a valid session (`401 unauthorized` otherwise);
-mutating endpoints are written to the audit log (§12).
+`X-Arilbox-Request: 1` (`403 csrf_failed` otherwise), unless it carries an API token. Every
+endpoint except `GET /health`, `GET|POST /setup` and `POST /auth/login` needs a valid session or
+API token (`401 unauthorized` otherwise); mutating endpoints are written to the audit log (§12).
+
+**API tokens (M6).** `Authorization: Bearer arb_<43 characters>` authenticates like the session
+of the token's user. If the header is present, the cookie is ignored: a bad, expired or revoked
+token is `401 unauthorized` with `WWW-Authenticate: Bearer`. Requests with a token need no CSRF
+header (browsers never add an `Authorization` header by themselves). Logout, password change,
+API token management and 2FA settings need a browser session (`403 session_required` with a
+token), so a leaked token cannot lock the owner out or create more tokens.
 
 Stable error codes (the UI translates by code; never rename one):
 
@@ -364,6 +371,10 @@ Stable error codes (the UI translates by code; never rename one):
 | `unauthorized` | 401 | No valid session |
 | `invalid_credentials` | 401 | Login: unknown user or wrong password (never says which) |
 | `csrf_failed` | 403 | Missing `X-Arilbox-Request: 1` |
+| `session_required` | 403 | The action needs a browser session, not an API token |
+| `token_not_found` | 404 | No API token with that ID |
+| `token_exists` | 409 | The user has an API token with that name |
+| `too_many_tokens` | 409 | The user has 50 API tokens already |
 | `invalid_setup_token` | 403 | First-run setup with a wrong token |
 | `not_found` / `method_not_allowed` | 404 / 405 | Unknown path / method |
 | `container_not_found` | 404 | No managed container with that name |
@@ -388,7 +399,10 @@ Stable error codes (the UI translates by code; never rename one):
 | POST | `/auth/login` | `{ "username", "password" }` → `{ "user" }`, sets session cookie |
 | POST | `/auth/logout` | Ends session, clears the cookie → `204` |
 | GET | `/auth/me` | `{ "user": { "username", "created_at" } }` |
-| POST | `/auth/password` | Change password `{ "current", "new" }` → `204`; ends all other sessions |
+| POST | `/auth/password` | Change password `{ "current", "new" }` → `204`; ends all other sessions (API tokens stay valid) |
+| GET | `/auth/tokens` | `{ "tokens": [ { "id", "name", "created_at", "expires_at", "last_used_at", "expired" } ] }`; `expires_at` and `last_used_at` may be `null`. Session only |
+| POST | `/auth/tokens` | `{ "name", "expires_at"? }` → `201 { "token", "secret" }`. The name is 1–64 characters without control characters and unique per user; `expires_at` (RFC 3339, future) or `null` for never. `secret` is shown only here. Session only |
+| DELETE | `/auth/tokens/{id}` | Revoke → `204`. Session only |
 
 ### 7.2 Host
 
@@ -800,6 +814,10 @@ change the app's volumes (`400 not_implemented`); resource limits stay as instal
   `.restore`, `.snapshot_delete`; snapshot targets are `name@snap`) with user, action,
   target, client IP, request ID, response status and time. Failed logins record the attempted
   username only if it is a valid username. No UI in v1.
+- API tokens (M6): `arb_` + 256 random bits, base64url. Only the SHA-256 is stored (table
+  `api_tokens`); the secret is returned once. At most 50 per user; optional expiry; `last_used_at`
+  is updated at most once a minute. Audit entries made with a token name it (`audit_log.token`),
+  and token creation and revocation are audited as `auth.token_create` and `auth.token_delete`.
 - Optional TOTP 2FA: **later** (M6).
 
 ---
@@ -951,7 +969,7 @@ All unit and API tests run with the race detector (`go test -race ./...`).
 | **M4 — Storage & snapshots** | ZFS pools, volumes, quotas, snapshots/restore, limits editing | Snapshot → modify → restore returns container to prior state |
 | **M5 — GPU + catalog** | NVIDIA hook, `app-runner` template, catalog with 5 apps, update with auto-rollback | Install Ollama with GPU in one click; `nvidia-smi` works inside; failed update rolls back |
 | **v1.0** | M1–M5 complete, Debian package, docs | Fresh Debian 13 → install `.deb` → working platform |
-| M6 (v1.x) | TOTP 2FA, API tokens, scheduled backups (restic), metrics graphs | — |
+| M6 (v1.x) | API tokens, TOTP 2FA, metrics graphs, scheduled backups (restic); released as v1.1.0 (tokens, 2FA), v1.2.0 (metrics), v1.3.0 (backups) | 1. `curl` with an API token creates and deletes a container; a revoked token gets `401`. 2. With 2FA on, login needs an authenticator code; a recovery code works once; a reused code is refused. 3. Dashboard and container pages show 1 h and 24 h CPU and memory graphs that survive a daemon restart. 4. A scheduled backup of a running container goes to a restic repository on another disk; after deleting the container it is restored from the backup (same files, starts, gets an IP); old backups are pruned by the keep counts |
 | M7 (v2) | Cloud Hypervisor VMs, custom installer ISO, optional multilingual UI | — |
 
 ---
@@ -961,7 +979,10 @@ All unit and API tests run with the race detector (`go test -race ./...`).
 1. Name availability check for **Arilbox** (domain, GitHub org, Go module path, trademark).
 2. ~~Frontend framework~~: decided in M3: Svelte 5 + Vite + TypeScript, xterm.js for the console,
    built with Debian 13's Node 20.
-3. Backup target formats for M6 (restic repository vs ZFS send streams).
+3. ~~Backup target formats~~: decided for M6: **restic** repositories (local or mounted path,
+   restic REST server, S3-compatible), from a ZFS snapshot of the root filesystem and volumes.
+   Restore into a new container, or in place into a stopped one (new datasets, swapped in after a
+   safety snapshot). ZFS send streams and SFTP targets may follow later.
 4. ~~Licensing~~: decided for v1.0: **AGPL-3.0-only** (`LICENSE`). go-lxc is LGPL-2.1 with an
    explicit exception for static and dynamic linking, liblxc (LGPL-2.1+) is linked dynamically,
    and every other shipped component is under a permissive license; the package lists them all
