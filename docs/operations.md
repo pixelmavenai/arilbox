@@ -25,6 +25,23 @@ you stopped.
 | Job progress and errors | **Dashboard → Recent jobs**, or `GET /api/v1/jobs` |
 | Logins and every change | Table `audit_log` in `/var/lib/arilbox/arilbox.db` |
 
+## API tokens
+
+For scripts and automation, create a token under **Settings → API tokens**. It is shown once;
+copy it then. Send it in the `Authorization` header:
+
+```bash
+TOKEN=arb_…                                     # better: read it from a file only you can read
+curl -k -H "Authorization: Bearer $TOKEN" https://server:8443/api/v1/containers
+curl -k -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"web"}' https://server:8443/api/v1/containers          # returns a job ID
+```
+
+A token can do everything you can in the API, except log out, change the password, manage tokens
+or change two-factor authentication. Calls made with a token are recorded in the audit log with
+the token's name. Revoke a token you no longer need, or one that may have leaked; it stops working
+at once. Changing your password does not revoke tokens.
+
 ## Upgrading
 
 ```bash

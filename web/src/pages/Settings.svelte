@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, errorText } from '../lib/api';
   import { t } from '../lib/i18n';
+  import TokensCard from '../components/TokensCard.svelte';
 
   let current = $state('');
   let next = $state('');
@@ -67,6 +68,8 @@
   {#if done}<p class="notice" role="status">{t('settings.changed')}</p>{/if}
   <button type="submit" class="primary" disabled={busy}>{t('settings.submit')}</button>
 </form>
+
+<TokensCard />
 
 <section class="card narrow about">
   <h2>{t('settings.about')}</h2>

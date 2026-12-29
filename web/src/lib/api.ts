@@ -198,6 +198,16 @@ export interface CreateRequest {
   volumes?: VolumeRequest[];
 }
 
+/** An API token's metadata (SPEC §7.1); the secret is shown only on create. */
+export interface ApiToken {
+  id: number;
+  name: string;
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  expired: boolean;
+}
+
 /** An API error with its stable code (SPEC §7). */
 export class ApiError extends Error {
   constructor(
@@ -286,6 +296,10 @@ export const api = {
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<{ user: User }>('GET', '/auth/me'),
   changePassword: (current: string, next: string) => request<void>('POST', '/auth/password', { current, new: next }),
+  tokens: () => request<{ tokens: ApiToken[] }>('GET', '/auth/tokens'),
+  createToken: (name: string, expiresAt: string | null) =>
+    request<{ token: ApiToken; secret: string }>('POST', '/auth/tokens', { name, expires_at: expiresAt }),
+  deleteToken: (id: number) => request<void>('DELETE', `/auth/tokens/${id}`),
 
   host: () => request<HostInfo>('GET', '/host'),
   stats: () => request<HostStats>('GET', '/host/stats'),
