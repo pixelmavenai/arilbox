@@ -11,6 +11,7 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/containers"
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
+	"github.com/pixelmavenai/arilbox/internal/metrics"
 	"github.com/pixelmavenai/arilbox/internal/storage"
 )
 
@@ -54,6 +55,7 @@ var errorMapping = []struct {
 	{auth.ErrTooManyTokens, http.StatusConflict, "too_many_tokens"},
 	{auth.ErrTokenNotFound, http.StatusNotFound, "token_not_found"},
 	{core.ErrInvalidName, http.StatusBadRequest, "invalid_name"},
+	{metrics.ErrInvalidRange, http.StatusBadRequest, "invalid_request"},
 	{containers.ErrInvalidRequest, http.StatusBadRequest, "invalid_request"},
 	{arilxc.ErrInvalidLimits, http.StatusBadRequest, "invalid_limits"},
 	{arilxc.ErrInvalidTemplate, http.StatusBadRequest, "invalid_template"},

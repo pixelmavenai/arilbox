@@ -81,7 +81,8 @@ type Options struct {
 	// Both nil: the catalog and app routes are not registered.
 	Catalog func() *catalog.Catalog
 	Apps    AppService
-	Version string // platform version reported by GET /host
+	Metrics MetricsReader // nil: the metrics routes are not registered
+	Version string        // platform version reported by GET /host
 	// SSEHeartbeat is the interval of keep-alive comments on event streams
 	// (default 15s).
 	SSEHeartbeat time.Duration
@@ -101,6 +102,7 @@ type Server struct {
 	gpus         GPUReader
 	catalog      func() *catalog.Catalog
 	apps         AppService
+	metrics      MetricsReader
 	version      string
 	sseHeartbeat time.Duration
 	mux          *http.ServeMux
@@ -122,6 +124,7 @@ func New(opts Options) *Server {
 		gpus:         opts.GPUs,
 		catalog:      opts.Catalog,
 		apps:         opts.Apps,
+		metrics:      opts.Metrics,
 		version:      opts.Version,
 		sseHeartbeat: opts.SSEHeartbeat,
 		mux:          http.NewServeMux(),
@@ -182,6 +185,12 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/containers/{name}/snapshots", s.mutating("container.snapshot", s.handleSnapshotCreate))
 		s.mux.HandleFunc("POST /api/v1/containers/{name}/snapshots/{snap}/restore", s.mutating("container.restore", s.handleSnapshotRestore))
 		s.mux.HandleFunc("DELETE /api/v1/containers/{name}/snapshots/{snap}", s.mutating("container.snapshot_delete", s.handleSnapshotDelete))
+	}
+	if s.metrics != nil {
+		s.mux.HandleFunc("GET /api/v1/host/metrics", s.protected(s.handleHostMetrics))
+		if s.containers != nil {
+			s.mux.HandleFunc("GET /api/v1/containers/{name}/metrics", s.protected(s.handleContainerMetrics))
+		}
 	}
 	if s.storage != nil {
 		s.mux.HandleFunc("GET /api/v1/storage", s.protected(s.handleStorage))

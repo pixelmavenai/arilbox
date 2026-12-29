@@ -20,6 +20,7 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/core"
 	"github.com/pixelmavenai/arilbox/internal/db"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
+	"github.com/pixelmavenai/arilbox/internal/metrics"
 	"github.com/pixelmavenai/arilbox/internal/storage/storagetest"
 )
 
@@ -29,6 +30,7 @@ type apiFixture struct {
 	runner  *jobs.Runner
 	storage *storagetest.Fake
 	gpu     *atomic.Bool // whether the fake host has an NVIDIA GPU
+	metrics *metrics.Store
 }
 
 func newAPIFixture(t *testing.T) *apiFixture {
@@ -54,11 +56,13 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	})
 	authn, tok := newAuth(t, conn, true)
 	al := audit.New(conn, nil)
+	ms := metrics.NewStore(conn)
 	srv := New(Options{
-		Logger: slog.New(slog.DiscardHandler), Host: fakeHost{info: testHostInfo},
+		Metrics: ms,
+		Logger:  slog.New(slog.DiscardHandler), Host: fakeHost{info: testHostInfo},
 		Containers: svc, Jobs: runner, Auth: authn, Audit: al, Version: "test", SSEHeartbeat: 20 * time.Millisecond,
 	})
-	return &apiFixture{srv: &testServer{Server: srv, token: tok, authn: authn, audit: al}, mock: mock, runner: runner, storage: fake, gpu: gpu}
+	return &apiFixture{srv: &testServer{Server: srv, token: tok, authn: authn, audit: al}, mock: mock, runner: runner, storage: fake, gpu: gpu, metrics: ms}
 }
 
 func (f *apiFixture) req(t *testing.T, method, path, body string, csrf bool) *httptest.ResponseRecorder {

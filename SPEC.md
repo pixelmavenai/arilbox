@@ -425,6 +425,7 @@ Stable error codes (the UI translates by code; never rename one):
 | GET | `/storage` | `{ "pools": [ { "name", "type", "available", "error"?, "used_bytes", "available_bytes" } ] }`; an unavailable pool has `available: false`, the reason in `error` and zero bytes |
 | GET | `/host/gpus` | `{ "gpus": [ { "index", "name", "uuid", "memory_total_bytes", "memory_used_bytes", "utilization_percent", "driver_version" } ] }` via `nvidia-smi --query-gpu … --format=csv`; empty when there is no NVIDIA GPU |
 | GET | `/host/capabilities` | `{ "zfs": bool, "nvidia": bool, "kvm": bool, "cgroup_v2": bool }` |
+| GET | `/host/metrics?range=1h\|6h\|24h` | History for graphs (M6, §17): `{ "range", "step_seconds", "points": [ { "t", "cpu_percent", "memory_used_bytes", "memory_total_bytes", "load1", "gpu_percent", "gpu_memory_used_bytes", "gpu_memory_total_bytes" } ] }`; oldest first; each point is the mean over `step_seconds`; GPU fields are `null` without a GPU; missing minutes are left out (a gap); default range `1h`; another range is `400 invalid_request` |
 
 `GET /host` response:
 
@@ -457,6 +458,7 @@ ignored). Unknown paths return `404 not_found` and wrong methods `405 method_not
 | POST | `/containers/{name}/stop` | Optional `{ "timeout_s": 30 }` (0–600, default 30; then forced) → 202 job |
 | POST | `/containers/{name}/restart` | → 202 job (must be running) |
 | GET | `/containers/{name}/console?cols=80&rows=24` | WebSocket: interactive root login shell (see below) |
+| GET | `/containers/{name}/metrics?range=1h\|6h\|24h` | Like `/host/metrics` (M6): `points: [ { "t", "cpu_cores", "memory_bytes" } ]`; `cpu_cores` is CPU time per second (1.0 = one core busy); only minutes when the container ran |
 | GET | `/containers/{name}/log?lines=200` | `{ "lines": [ … ] }`: tail of the container's LXC log (1–1000 lines; plain text) |
 | GET | `/containers/{name}/stats` | CPU, memory, network counters |
 
@@ -961,7 +963,13 @@ container's monitor and payload in their own cgroups, outside the service.
 - `log/slog` JSON logs to journald (stdout under systemd); each API request has a `request_id`.
 - `/api/v1/host/stats` and `/containers/{name}/stats` read cgroup v2 files directly
   (`cpu.stat`, `memory.current`, `pids.current`).
-- Metrics history (graphs) stored as 1-minute samples for 24 h in SQLite (later: longer retention).
+- Metrics history (graphs, M6): a sampler in the daemon reads host CPU (`/proc/stat`), memory,
+  load, GPUs (`nvidia-smi`, only when `capabilities.nvidia`) and each running container's
+  `cpu.stat` / `memory.current` once a minute into the SQLite tables `metrics_host` and
+  `metrics_container`; samples older than 24 h are deleted (later: longer retention). CPU is a
+  rate, so the first minute after a start, and a container's first minute after it starts, have
+  no point. Queries average into buckets (1 min for 1 h and 6 h, 4 min for 24 h; at most 360
+  points). Graphs are drawn by the UI's own SVG component, no chart library.
 
 ---
 

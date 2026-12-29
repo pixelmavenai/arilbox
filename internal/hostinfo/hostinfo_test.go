@@ -210,3 +210,37 @@ func TestStatsErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestCountersAndBusyPercent(t *testing.T) {
+	fsys := &changingFS{
+		MapFS: fstest.MapFS{
+			"proc/meminfo": {Data: []byte("MemTotal:       65536000 kB\nMemAvailable:   16384000 kB\n")},
+			"proc/loadavg": {Data: []byte("0.50 1.25 2.00 2/345 6789\n")},
+		},
+		stats: []string{
+			"cpu  100 0 100 700 100 0 0 0 0 0\n",
+			"cpu  150 0 125 720 105 0 0 0 0 0\n",
+		},
+	}
+	r := NewReaderFS(fsys, 4)
+	a, err := r.Counters(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := r.Counters(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.MemoryTotalBytes != 65536000*1024 || a.MemoryAvailableBytes != 16384000*1024 || a.Load != [3]float64{0.5, 1.25, 2} {
+		t.Errorf("counters = %+v", a)
+	}
+	if got := BusyPercent(a, b); got != 75 {
+		t.Errorf("BusyPercent = %v, want 75", got)
+	}
+	if got := BusyPercent(b, a); got != 0 {
+		t.Errorf("BusyPercent backwards = %v, want 0", got)
+	}
+	if got := BusyPercent(a, a); got != 0 {
+		t.Errorf("BusyPercent without time = %v, want 0", got)
+	}
+}

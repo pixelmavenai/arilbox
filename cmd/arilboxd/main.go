@@ -34,6 +34,7 @@ import (
 	"github.com/pixelmavenai/arilbox/internal/execx"
 	"github.com/pixelmavenai/arilbox/internal/hostinfo"
 	"github.com/pixelmavenai/arilbox/internal/jobs"
+	"github.com/pixelmavenai/arilbox/internal/metrics"
 	"github.com/pixelmavenai/arilbox/internal/netx"
 	"github.com/pixelmavenai/arilbox/internal/secrets"
 	"github.com/pixelmavenai/arilbox/internal/storage"
@@ -260,10 +261,20 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 		log.Warn("first-run setup needed: open the setup URL in a browser",
 			slog.String("setup_url", setupURL(cfg.Server.Bind, tok)))
 	}
+	metricsStore := metrics.NewStore(conn)
+	gpus := hostinfo.GPUQuery{Run: run}
+	var gpuSource metrics.GPUSource // nil without an NVIDIA GPU: no GPU graphs, no nvidia-smi calls
+	if caps, err := host.Capabilities(ctx); err == nil && caps.NVIDIA {
+		gpuSource = gpus
+	}
+	sampler := metrics.NewSampler(metrics.Options{
+		Host: host, GPUs: gpuSource, Containers: runningStats{svc}, Store: metricsStore,
+		Log: log.With(slog.String("component", "metrics")),
+	})
 	handler := api.New(api.Options{
-		Logger: log, Host: host, Containers: svc, Jobs: runner,
+		Logger: log, Host: host, Containers: svc, Jobs: runner, Metrics: metricsStore,
 		Auth: authn, Audit: audit.New(conn, nil), UI: web.Dist(), Storage: store, Version: version,
-		GPUs:    hostinfo.GPUQuery{Run: run},
+		GPUs:    gpus,
 		Catalog: func() *catalog.Catalog { return appCatalog }, Apps: apps,
 	})
 
@@ -274,6 +285,7 @@ func runDaemon(ctx context.Context, log *slog.Logger, cfg *core.Config, version 
 		dhcpErr = network.RunDHCP(ctx, run)
 		cancel()
 	})
+	wg.Go(func() { sampler.Run(ctx) })
 	// The listener is open, so systemd may consider the service started
 	// (Type=notify); then tell it when shutdown begins.
 	if err := sdNotify("READY=1"); err != nil {
@@ -416,4 +428,22 @@ func prepareDataDir(dir string) error {
 		}
 	}
 	return nil
+}
+
+// runningStats lists the CPU and memory counters of running managed
+// containers for the metrics sampler.
+type runningStats struct{ svc *containers.Service }
+
+func (r runningStats) ContainerStats(ctx context.Context) ([]metrics.ContainerStat, error) {
+	list, err := r.svc.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]metrics.ContainerStat, 0, len(list))
+	for _, c := range list {
+		if c.State == arilxc.StateRunning || c.State == arilxc.StateFrozen {
+			out = append(out, metrics.ContainerStat{Name: c.Name, CPUUsageNs: c.CPUUsageNs, MemoryBytes: c.MemoryBytes})
+		}
+	}
+	return out, nil
 }

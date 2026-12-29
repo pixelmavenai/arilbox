@@ -58,6 +58,54 @@ func (r *Reader) Stats(ctx context.Context, interval time.Duration) (Stats, erro
 	return st, nil
 }
 
+// Counters are raw host counters read without waiting. CPU times are in
+// clock ticks since boot; the CPU busy share over an interval comes from the
+// difference of two readings (BusyPercent).
+type Counters struct {
+	CPUTotal             uint64
+	CPUIdle              uint64
+	MemoryTotalBytes     uint64
+	MemoryAvailableBytes uint64
+	Load                 [3]float64
+}
+
+// Counters reads CPU times, memory and load once.
+func (r *Reader) Counters(ctx context.Context) (Counters, error) {
+	if err := ctx.Err(); err != nil {
+		return Counters{}, err
+	}
+	ct, err := r.cpuTimes()
+	if err != nil {
+		return Counters{}, err
+	}
+	c := Counters{CPUTotal: ct.total, CPUIdle: ct.idle}
+	mem, err := fs.ReadFile(r.fsys, "proc/meminfo")
+	if err != nil {
+		return Counters{}, fmt.Errorf("read /proc/meminfo: %w", err)
+	}
+	if c.MemoryTotalBytes, err = meminfoBytes(mem, "MemTotal"); err != nil {
+		return Counters{}, err
+	}
+	if c.MemoryAvailableBytes, err = meminfoBytes(mem, "MemAvailable"); err != nil {
+		return Counters{}, err
+	}
+	if c.Load, err = r.loadavg(); err != nil {
+		return Counters{}, err
+	}
+	return c, nil
+}
+
+// BusyPercent is the busy share of all CPUs between two readings, 0-100;
+// 0 if no time passed or the counters went backwards.
+func BusyPercent(prev, cur Counters) float64 {
+	if cur.CPUTotal <= prev.CPUTotal || cur.CPUIdle < prev.CPUIdle {
+		return 0
+	}
+	total := cur.CPUTotal - prev.CPUTotal
+	busy := float64(total-min(cur.CPUIdle-prev.CPUIdle, total)) / float64(total) * 100
+	return min(max(busy, 0), 100)
+}
+
 type cpuTimes struct{ total, idle uint64 }
 
 // cpuTimes parses the aggregate "cpu" line of /proc/stat. Idle includes
