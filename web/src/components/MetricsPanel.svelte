@@ -74,6 +74,10 @@
 
   const percent = (v: number) => `${v.toFixed(v < 10 ? 1 : 0)} %`;
   const cores = (v: number) => t('metrics.coresValue', { n: v < 1 ? v.toFixed(2) : v.toFixed(1) });
+  // Axis labels: no trailing zeros ("0 %", "50 %", "0.25 cores").
+  const trim = (v: number) => String(Number(v.toPrecision(3)));
+  const percentAxis = (v: number) => `${trim(v)} %`;
+  const coresAxis = (v: number) => t('metrics.coresValue', { n: trim(v) });
   const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 </script>
 
@@ -95,7 +99,7 @@
   {:else}
     <div class="charts">
       {#if container}
-        <MetricChart label={t('metrics.cpuCores')} points={contCPU} {start} {end} {stepMs} format={cores} />
+        <MetricChart label={t('metrics.cpuCores')} points={contCPU} {start} {end} {stepMs} format={cores} axisFormat={coresAxis} />
         <MetricChart
           label={t('metrics.memory')}
           points={contMem}
@@ -106,7 +110,7 @@
           max={memoryLimit || undefined}
         />
       {:else}
-        <MetricChart label={t('metrics.cpu')} points={hostCPU} {start} {end} {stepMs} format={percent} max={100} />
+        <MetricChart label={t('metrics.cpu')} points={hostCPU} {start} {end} {stepMs} format={percent} axisFormat={percentAxis} max={100} />
         <MetricChart
           label={t('metrics.memory')}
           points={hostMem}
@@ -117,7 +121,7 @@
           max={memTotal || undefined}
         />
         {#if gpu.length}
-          <MetricChart label={t('metrics.gpu')} points={gpu} {start} {end} {stepMs} format={percent} max={100} />
+          <MetricChart label={t('metrics.gpu')} points={gpu} {start} {end} {stepMs} format={percent} axisFormat={percentAxis} max={100} />
           <MetricChart
             label={t('metrics.gpuMemory')}
             points={gpuMem}

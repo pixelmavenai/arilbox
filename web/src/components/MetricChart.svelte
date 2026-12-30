@@ -8,9 +8,11 @@
     end: number; // ms, right edge
     stepMs: number;
     format: (v: number) => string;
+    axisFormat?: (v: number) => string; // axis labels; default format
     max?: number; // fixed top of the axis (e.g. 100 %, total memory); else from the data
   }
-  let { label, points, start, end, stepMs, format, max }: Props = $props();
+  let { label, points, start, end, stepMs, format, axisFormat, max }: Props = $props();
+  const axis = $derived(axisFormat ?? format);
 
   const height = 140;
   const pad = { top: 8, right: 8, bottom: 22, left: 64 };
@@ -74,7 +76,7 @@
       >
         {#each [0, 0.5, 1] as f (f)}
           <line class="grid" x1={pad.left} x2={width - pad.right} y1={y(top * f)} y2={y(top * f)} />
-          <text class="axis" x={pad.left - 6} y={y(top * f)} dy="0.32em" text-anchor="end">{format(top * f)}</text>
+          <text class="axis" x={pad.left - 6} y={y(top * f)} dy="0.32em" text-anchor="end">{axis(top * f)}</text>
         {/each}
         {#each ticks as tk (tk)}
           <text class="axis" x={x(tk)} y={height - 6} text-anchor="middle">{clock(tk)}</text>
