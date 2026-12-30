@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 — unreleased
+## 1.2.0 — 2026-12-30
 
 - **History graphs** on the Dashboard (CPU, memory and, with an NVIDIA GPU, GPU use and GPU
   memory) and on each container's Overview (CPU cores in use, memory against its limit), for the
